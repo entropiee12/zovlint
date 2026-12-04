@@ -2,7 +2,9 @@
 
 A standalone, read-only source linter for [Zov](https://github.com/entropiee12/zov).
 It reports four source-style rules with stable diagnostic IDs, configurable
-severity, and JSON Lines output. See [SPEC.md](SPEC.md) for the CLI contract.
+severity, and JSON Lines output. See [SPEC.md](SPEC.md) for the current CLI
+contract and [ADR 0001](docs/adr/0001-analysis-pipeline.md) for the proposed
+compiler-backed architecture.
 
 ## Install
 
