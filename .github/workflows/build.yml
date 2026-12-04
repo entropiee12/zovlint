@@ -1,0 +1,80 @@
+name: Platform builds
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: compatibility (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-latest
+            label: ubuntu-latest
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+            label: Linux ARM64
+          - target: macos-aarch64
+            os: macos-latest
+            label: macos-latest
+          - target: macos-x86_64
+            os: macos-15-intel
+            label: macOS Intel
+          - target: windows-x86_64
+            os: windows-latest
+            label: Windows x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: entropiee12/zov
+          ref: 7544cfdf54e14731ff1a0507ff7bf972c5665f4f
+          path: compiler
+
+      - uses: actions/setup-python@v5
+        if: runner.os != 'Windows'
+        with:
+          python-version: '3.12'
+
+      - name: Set up MSYS2 and MinGW-w64
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: mingw64
+          update: true
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-python make tar gzip coreutils
+
+      - name: Build, install, and verify
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          make -C compiler USE_LIBTCC=0 zov
+          bash tools/check-platform.sh "$TARGET" "$PWD/compiler/zov" python3
+
+      - name: Build, install, and verify (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          TARGET: ${{ matrix.target }}
+          CC: x86_64-w64-mingw32-gcc
+          ZOV_CC: x86_64-w64-mingw32-gcc
+        run: |
+          set -e
+          make -C compiler USE_LIBTCC=0 zov
+          # Python and zov are native Windows programs.
+          export TMPDIR="$(cygpath -am "${RUNNER_TEMP}")"
+          bash tools/check-platform.sh "$TARGET" "$PWD/compiler/zov.exe" python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zovlint-${{ matrix.target }}
+          path: dist/zovlint-${{ matrix.target }}.tar.gz
+          if-no-files-found: error

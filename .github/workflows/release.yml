@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zovlint-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  builds:
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    name: Publish tested release
+    needs: builds
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zovlint-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify tag and collect release assets
+        id: release
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("zov.toml", "rb"))["package"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+          for target in linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 windows-x86_64; do
+            test -s "dist/zovlint-$target.tar.gz"
+          done
+          git archive --format=tar.gz --prefix=zovlint/ -o dist/zovlint-source.tar.gz HEAD
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: zovlint ${{ github.ref_name }}
+          prerelease: ${{ steps.release.outputs.prerelease }}
+          make_latest: ${{ steps.release.outputs.prerelease == 'false' }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
