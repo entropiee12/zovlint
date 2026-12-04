@@ -1,0 +1,23 @@
+name: Linter compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  builds:
+    uses: ./.github/workflows/build.yml
+  required:
+    name: Linter CI
+    needs: builds
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every platform
+        env:
+          MATRIX_RESULT: ${{ needs.builds.result }}
+        run: test "$MATRIX_RESULT" = success
