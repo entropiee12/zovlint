@@ -24,6 +24,18 @@ terminal `OK`. They require no imports, type resolution, or ownership facts.
 A compiler syntax rejection or an unavailable analysis produces no lint
 findings for that file. These rules offer no automatic edits.
 
+The implementation must use the original byte slices. For trivia checks,
+whitespace means ASCII space, tab, CR, LF, vertical tab, or form feed.
+Any other byte in a token gap makes the rule skip that candidate where
+indicated. Compare and report half-open ranges. Deduplicate identical
+findings before reporting.
+
+| Rule | Primary range | Findings per construct |
+| --- | --- | --- |
+| ZL005 | Opening brace through closing brace, inclusive | One per qualifying body |
+| ZL006 | First token of the first unreachable sibling | One per owning block |
+| ZL007 | The four bytes of the `else` keyword | One per qualifying branch pair |
+
 ### ZL005 · Empty control-flow body
 
 **Category:** Suspicious constructs. **Default:** Warning. Empty branches or
@@ -56,6 +68,9 @@ the first later sibling only, on its leading token. Do not propagate
 unreachability from nested returns or infer it from calls. If the compiler
 already reports this unreachable statement, suppress the matching lint to
 avoid duplicate output when those diagnostics are available to the runner.
+A syntax-only run has no semantic diagnostics to deduplicate against. If
+Zov's syntax view starts reporting this case itself, retire this lint or
+narrow it before accepting the new compiler pin.
 
 | Case | Example |
 | --- | --- |
@@ -88,6 +103,23 @@ braced else with an `I` record.
 **False positives:** Two cases can intentionally share an implementation.
 The rule does not recommend dropping the condition or consolidating the
 branches automatically, because evaluating the condition can have effects.
+
+## Acceptance fixtures for the rule implementation
+
+| Case | Expected findings |
+| --- | --- |
+| Empty body in each of if, braced else, while, and for | ZL005 on each body |
+| Comment-only control-flow body, empty function, and nonempty body | No ZL005 |
+| Two statements after a direct return | One ZL006 on the first unreachable sibling |
+| A nested return followed by a statement in its parent block | No ZL006 in the parent |
+| Identical nonempty braced branches with different whitespace | ZL007 when enabled |
+| Different tokens, comment-bearing branches, or an outer else-if pair | No ZL007 for that pair |
+| Identical empty braced branches with ZL007 enabled | ZL005 only |
+| Terminal parse error after provisional block or statement records | No lint findings for that file |
+
+Run fixtures with default severity and explicit overrides. Include a
+UTF-8 comment and CRLF before a diagnostic to verify that ranges count
+original bytes, and compare the final diagnostics across repeated runs.
 
 ## Later semantic rules
 
