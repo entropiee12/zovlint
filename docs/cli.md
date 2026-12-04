@@ -100,7 +100,20 @@ have no location:
 The schema checks field types and record shape. Producers must also enforce
 `0 <= start <= end <= source length` and derive both endpoint positions from
 the original byte snapshot. These relationships are not expressible as
-independent field constraints in the schema.
+independent field constraints in the schema. Consumers that use source ranges
+must reject reversed spans before converting positions or displaying ranges.
+When a consumer has the source snapshot, it can also reject out-of-bounds
+spans and verify endpoint positions.
+
+| Span in a 42-byte snapshot | Expected validation |
+| --- | --- |
+| `start = 40, end = 42` | Accept if reported positions match the snapshot |
+| `start = 42, end = 42` | Accept as a zero-width EOF span |
+| `start = 42, end = 40` | Reject even if JSON Schema validation passes |
+| `start = 40, end = 43` | Reject as out of bounds |
+
+Apply these cases to the primary location and any related or advisory
+location when implementing the producer and consumer validation.
 
 Locations reference the original bytes. Spans are zero-based and half-open,
 with one-based byte lines and columns for both endpoints. LF advances the
