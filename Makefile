@@ -15,6 +15,7 @@ all:
 	"$(ZOV)" build $(ZOVFLAGS)
 
 test: all
+	"$(ZOV)" test src/edit_plan.zov
 	"$(PYTHON)" tests/smoke.py "$(BIN)"
 
 clean:
