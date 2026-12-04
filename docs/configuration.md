@@ -1,6 +1,6 @@
 # zovlint configuration and suppressions v1
 
-Status: proposed (ENT-105). This specifies the compiler-backed linter.
+Status: design complete, pending review (ENT-105). This specifies the compiler-backed linter.
 The existing severity-file CLI in [SPEC.md](../SPEC.md) remains the
 prototype contract until the new CLI is implemented.
 
@@ -30,7 +30,11 @@ ZL007 = "warning"
 Use TOML syntax. Resolve `root` relative to the selected config's directory.
 Without a config, resolve it relative to the working directory. Use forward
 slashes in config paths and patterns. Reject absolute paths, drive prefixes,
-backslashes, and `..` components. The resolved root must be a directory.
+backslashes, and `..` components. The resolved root must be a directory. Treat a missing default config as
+absent, but report a dangling default config link as an error. Check directory
+containment by canonical path components, so a similar prefix is insufficient.
+Reject explicit source paths with a symlink or junction component below the
+working directory or configured root used to resolve them.
 Path matching uses case-sensitive, slash-separated paths relative to the root
 on every platform. `*` matches zero or more characters within one component,
 `?` matches one Unicode scalar within one component, and a whole-component
@@ -72,6 +76,14 @@ For example, with the config above, `zovlint --preset none --rule ZL006=warning 
 runs only ZL006 and ZL007, both as warnings. The project enables those rules
 after the preset, and the CLI changes ZL006 from error to warning.
 
+| Catalog default | Project preset | Project rule | CLI override | Effective severity |
+| --- | --- | --- | --- | --- |
+| ZL005 warning | recommended | Absent | Absent | Warning |
+| ZL005 warning | none | Absent | Absent | Off |
+| ZL006 warning | recommended | Error | Preset none | Error |
+| ZL006 warning | recommended | Error | Rule warning, then rule off | Off |
+| ZL007 off | none | Warning | Absent | Warning |
+
 ## Scoped suppressions
 
 Recognize only standalone `//` line comments identified in compiler trivia
@@ -96,7 +108,14 @@ if (flag) { return 1; } else { return 1; };
 | `on ID` | Closes the currently open range for that ID in the same file. |
 
 A finding is suppressed if the start byte of its primary span falls in a
-matching scope. Settings resolve first, then suppression applies to both
+matching scope. Count lines by LF, treating CRLF as one line ending; the
+terminal newline does not create a following physical line. A zero-width
+finding at EOF belongs to the final physical line. A multiline finding
+belongs to the line containing its start, even if its end crosses a directive.
+Treat the three directive names as reserved after the exact `zovlint:`
+prefix. Other names under that prefix are malformed directives. A retired ID
+uses the same deprecation policy as config, with no suppression effect.
+Invalid directives prevent lint evaluation for that file. Settings resolve first, then suppression applies to both
 warnings and errors. Scopes for different rules can overlap. Opening the
 same rule twice, unmatched `on` or `off`, malformed standalone directives,
 and `ignore-next-line` with no next line are source configuration errors.
@@ -119,7 +138,12 @@ outcome and skip both lint rules and directive processing for that file.
 | Nested config has a different preset and invocation uses the outer config | Outer settings apply |
 | Suppression followed by a blank line and then a finding | Finding remains visible |
 | `off ZL005` followed by `on ZL006`, or an unknown ID in a directive | Source configuration error |
-| Marker text in a string, or valid directive above a compiler error | No suppression of compiler diagnostics |
+| Unknown directive name, missing ID, or empty reason after the separator | Source configuration error |
+| Two different rules have open ranges | Each range closes independently |
+| Finding starts before an off range and ends inside it | Finding remains visible |
+| Last line is an ignore-next-line directive, with or without a final LF | Source configuration error |
+| Marker in a string, block comment, or trailing comment | No lint suppression |
+| Valid directive above a compiler error | No suppression of compiler diagnostics |
 
 Release acceptance should cover this matrix, Windows path normalization, and
 UTF-8 and CRLF physical-line boundaries. The flat prototype severity file is
