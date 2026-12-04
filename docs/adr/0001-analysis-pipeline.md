@@ -15,7 +15,8 @@ first rule catalog and compatibility policy.
 
 ```mermaid
 flowchart LR
-    Discover["Discover sources"] --> Parse["Parse with zov"]
+    Discover["Discover sources"] --> Source["Snapshot source"]
+    Source --> Parse["Parse with zov"]
     Parse --> Rules["Run lint rules"]
     Parse --> Collect["Collect diagnostics"]
     Rules --> Collect
@@ -34,6 +35,23 @@ files until the implementation is large enough to benefit.
 | Frontend | Source snapshot → syntax facts, compiler diagnostic, or analysis failure | Call the compiler and validate its response. Expose token, statement, block, and branch facts with borrowed source slices. |
 | Rules | Read-only syntax facts and settings → findings via a sink | Each rule declares its stable ID, default severity, and required facts. Rules neither reread files nor write diagnostics directly to stdout. |
 | Collector and reporter | Findings and tool errors → ordered output and invocation result | Apply effective severity and suppressions, deduplicate identical findings, and sort by path, start, end, rule ID, and message. Convert byte offsets to line and column at reporting time. ENT-106 owns the public format and exit codes. |
+
+The boundary types describe data flow. Names and spelling are illustrative
+until the implementation lands.
+
+```text
+SourceSnapshot = { file_id, bytes, line_starts }
+Span = { start_byte, end_byte }
+ParseResult = Parsed(SyntaxFacts) | Rejected(CompilerDiagnostic) | Failed(AnalysisError)
+RuleContext = { source, syntax, optional_semantic_provider }
+QueryResult<T> = Found(T) | NoMatch | Unavailable(reason)
+Finding = { rule_id, primary_span, message, optional_related_spans }
+```
+
+A rule declares the facts it consumes and takes an immutable `RuleContext`.
+It emits zero or more findings to a sink scoped to the current source. The
+sink validates ranges and attaches the file identity. The runner skips
+disabled rules, and the collector applies effective severity separately.
 
 Process one file at a time initially. The source owner outlives the frontend
 facts, rule context, and line mapping. The collector copies any path,
@@ -69,6 +87,17 @@ facts after `OK` and successful child exit.
 - Never rerun the bootstrap scanner as a substitute for a failed parse.
   Skipping lint rules in a malformed file avoids findings on partial syntax.
 
+| Frontend outcome | Run rules for this file? | Result to collect |
+| --- | --- | --- |
+| Successful child exit and a validated `OK` | Yes | Lint findings, if any |
+| Successful child exit and a validated compiler `E` | No | Compiler diagnostic with original code and primary span |
+| `LIMIT`, timeout, unsupported version, or invalid response | No | Analysis error |
+| Missing compiler, failed child, or unreadable input | No | Tool or input error |
+
+If processing becomes parallel, use the same path identities and sort key
+as the serial runner. Report positions in the original source snapshot
+even if the file changes after reading it.
+
 ## Compiler, linter, and formatter boundaries
 
 The compiler reports language errors. zovlint reports advisory judgments
@@ -97,6 +126,20 @@ own semantic rules and validated fixes.
    lifetime contracts, implement a second provider behind the same interface.
    Compare both providers on the supported fixture corpus before switching
    defaults. Rules should depend on facts rather than the wire format.
+
+### Cutover gate
+
+Before the first release using this pipeline:
+
+- Exercise the adapter with the pinned compiler in the existing five-platform
+  CI matrix. Cover valid UTF-8 and CRLF input, malformed syntax, a truncated
+  report, and an unknown protocol version. A failing file must not prevent
+  a valid sibling from being linted.
+- Verify all enabled syntax rules consume frontend facts and retire the
+  bootstrap scanner. Reverse file traversal order and confirm that the
+  diagnostic stream is byte-for-byte identical.
+- Keep bootstrap one-way: build the compiler, build and install zovlint with
+  it, then run zovlint. Compiler installation must never depend on linting.
 
 ## Representative rule · Empty control-flow body
 
