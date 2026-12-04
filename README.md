@@ -85,6 +85,9 @@ Version tags matching `zov.toml` run the same matrix before publishing the
 archives, matching source, and SHA-256 checksums on the
 [releases page](https://github.com/entropiee12/zovlint/releases).
 
+See the [verification and release acceptance plan](docs/verification.md)
+for compiler-backed tests, benchmarking, and rollout gates.
+
 ## AI usage
 
 AI assisted with the initial design and implementation under maintainer direction.
