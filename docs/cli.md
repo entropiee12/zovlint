@@ -1,6 +1,6 @@
 # CLI and diagnostic contract
 
-Status: proposed (ENT-106). This describes the compiler-backed linter.
+Status: design complete (ENT-106). This describes the compiler-backed linter.
 [SPEC.md](../SPEC.md) documents the current prototype. Project selection and
 suppression semantics are defined in [configuration.md](configuration.md).
 
@@ -37,7 +37,9 @@ and its version selection are separate work.
 Duplicate single-value flags, missing values, unknown flags, and incompatible
 output flags are usage errors. Analyze only after config and CLI validation.
 Severity overrides and suppressions apply before the lint failure threshold.
-`--fail-on` changes exit status only.
+`--fail-on` changes exit status only. Without `--`, a token beginning
+with a dash is an option even after a path. Use `./-name.zov` or `-- -name.zov`
+for dash-prefixed filenames.
 
 ## Output and exit codes
 
@@ -64,6 +66,16 @@ once the requested format is valid. If option parsing fails before a format
 can be selected unambiguously, use stderr. An interrupted or failed output
 stream can leave a partial report. Consumers must check the process status.
 
+### Exit-code examples
+
+| Run | Result |
+| --- | --- |
+| One warning with default settings | Print the warning and exit 0 |
+| One warning with `--fail-on warning` | Print the same warning and exit 1 |
+| One error-level lint with `--fail-on never` | Print the finding and exit 0 |
+| A suppressed error-level lint and no other findings | Emit no findings and exit 0 |
+| An error-level lint in one file and a parse failure in another | Report both and exit 2, even with `--fail-on never` |
+
 ## JSON Lines v2
 
 Write UTF-8, one object per line, no BOM. A clean run emits no records.
@@ -78,7 +90,17 @@ the wire fields and discriminators. Example for the braces in
 The `kind` is `lint`, `compiler`, or `error`. Compiler diagnostics preserve
 the upstream code. Tool errors use a category ID defined in the schema.
 Only a lint finding can count toward exit 1. Tool and compiler errors
-remain visible regardless of lint configuration.
+remain visible regardless of lint configuration. A global config error can
+have no location:
+
+```json
+{"version":2,"kind":"error","id":"config","severity":"error","message":"Unsupported configuration version."}
+```
+
+The schema checks field types and record shape. Producers must also enforce
+`0 <= start <= end <= source length` and derive both endpoint positions from
+the original byte snapshot. These relationships are not expressible as
+independent field constraints in the schema.
 
 Locations reference the original bytes. Spans are zero-based and half-open,
 with one-based byte lines and columns for both endpoints. LF advances the
@@ -91,10 +113,12 @@ A file-level error may omit its span. A global error may omit its location.
 Use slash-separated paths relative to the selected root for files inside it,
 and canonical absolute paths for other files. Sort by path (missing first),
 start byte (missing first), end byte (missing first), kind, ID, and message.
-Compare text keys by UTF-8 byte order. For equal primary keys, compare the
-remaining optional payload by a fixed field order and apply the same tie
-break on every platform. Deduplicate identical records. Keep related spans
-in path and byte order. Project aliases use the identity and display spelling
+Compare text keys by UTF-8 byte order. For equal primary keys, compare severity, related entries, and suggestions
+in that order. Compare related entries by path, span endpoints, then message.
+Compare suggestions by applicability, path, span endpoints, then message.
+Sort both arrays with these same keys. Missing values sort first. Compare
+arrays lexicographically and put a shorter prefix first. Deduplicate identical
+records after sorting. Project aliases use the identity and display spelling
 selected by ENT-105.
 
 `related` is optional. `suggestions` may contain advisory text and an optional
