@@ -1,65 +1,93 @@
 # zovlint
 
-[![CI](https://github.com/entropiee12/zovlint/actions/workflows/linter.yml/badge.svg?branch=main)](https://github.com/entropiee12/zovlint/actions/workflows/linter.yml)
-
-An experimental, read-only source linter written in [Zov](https://github.com/entropiee12/zov).
-The current prototype ships four source-style checks with stable rule IDs,
-configurable severity, and JSON Lines diagnostics.
+Early-stage source linter, written in [Zov](https://github.com/entropiee12/zov).
+See the [specification](SPEC.md).
 
 ## Install
 
-With Zov 0.10.0 or newer and a C compiler installed:
+To build and install from a local checkout with Zov 0.10.0 or newer and a C compiler:
 
 ```sh
 git clone https://github.com/entropiee12/zovlint.git
-cd zovlint
-zov pkg install . --prefix "$HOME/.local"
+zov pkg install ./zovlint --prefix "$HOME/.local"
 ```
 
-Add the prefix's `bin` directory to your PATH. Use MSYS2 MinGW64 with GCC
-and coreutils to install from source on Windows.
+Add the prefix's `bin` directory to your `PATH`. On Windows, run the
+source installation from MSYS2 MinGW64 with GCC and coreutils available.
+The installed executable is `zovlint.exe` on Windows.
+
+## Build
+
+From the checkout, with Zov 0.10.0 or newer installed, run:
+
+```sh
+make
+```
+
+To select a compiler that is not on `PATH`:
+
+```sh
+make ZOV=/path/to/zov
+```
+
+The executable is `target/zovlint` (`target/zovlint.exe` on Windows).
 
 ## Use
 
 ```sh
-zovlint path/to/file.zov
-zovlint --json path/to/file.zov
-zovlint --config severity.conf path/to/file.zov
+./target/zovlint file.zov
+./target/zovlint --json file.zov
+./target/zovlint --config severity.conf file.zov
 ```
 
-The current CLI takes explicit files. To make an indentation finding fail
-the command, put `ZL001 = error` in `severity.conf`. Warnings alone exit
-with status 0. See [SPEC.md](SPEC.md) for the current rules, config file
-format, output fields, and exit codes.
+| Input or mode | Behavior |
+| --- | --- |
+| Explicit files | Lint one or more files without changing them. |
+| `--json` | Write one JSON object per finding to stdout. |
+| `--config PATH` | Read severity overrides from the selected file. |
 
-## Build and test
+The linter checks four source-style rules. Warnings alone exit with status 0.
+See the [specification](SPEC.md) for rule IDs, diagnostic fields, and exit codes.
 
-```sh
-make
-make test
+## Configuration
+
+All rules default to `warning`. Pass a severity file with `--config PATH`
+to set individual rules to `off`, `warning`, or `error`:
+
+```text
+ZL001 = error
+ZL003 = off
 ```
 
-Use `make ZOV=/path/to/zov` to select a local compiler. The executable is
-`target/zovlint` (`target/zovlint.exe` on Windows). See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the compiler pin and PR checks.
+The flat severity file is the current interface. See the
+[configuration and suppression design](docs/configuration.md) for the planned
+`zovlint.toml` format, the [analysis pipeline](docs/adr/0001-analysis-pipeline.md)
+for compiler frontend integration, and the [rule catalog](docs/rule-catalog.md)
+for the planned compiler-backed rules.
 
-## CI and releases
+## Tests
 
-CI checks source installation, the standard library lint pass, and the
-unpacked binary on Linux and macOS (x86_64 and ARM64) and Windows
-(x86_64). Version tags matching `zov.toml` run that matrix before publishing
-archives and SHA-256 checksums on the [releases page](https://github.com/entropiee12/zovlint/releases).
+| Check | Command |
+| --- | --- |
+| Smoke tests | `make test` |
+| Standard library lint pass | `./target/zovlint --json ../zov/lib/std/*.zov` |
 
-## Design
+For the library check, clone this repository beside the Zov compiler repository.
 
-- [Compiler-backed analysis](docs/adr/0001-analysis-pipeline.md)
-- [Proposed rule catalog](docs/rule-catalog.md)
-- [Project configuration and suppressions](docs/configuration.md)
+Pull requests run the five-platform matrix using a pinned compiler.
+Each job tests package installation, lints the standard library, and checks
+the unpacked binary. The `Linter CI` check passes after all five jobs succeed.
 
-These designs are follow-up work. The current linter uses its bootstrap
-scanner and severity file.
+Version tags matching `zov.toml` run the same matrix before publishing the
+archives, matching source, and SHA-256 checksums on the
+[releases page](https://github.com/entropiee12/zovlint/releases).
+
+## AI usage
+
+AI assisted with the initial design and implementation under maintainer direction.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and pull request standards.
 
 ## License
 
-[GPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for scope.
-AI assisted with the implementation and tests.
+The linter is licensed under [GPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for component scope and third-party notices.
