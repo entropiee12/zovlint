@@ -23,6 +23,8 @@ PYCODE
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+source="$PWD/src/edit_plan.zov"
+(cd "$scratch" && "$compiler" test "$source")
 prefix="$scratch/install prefix"
 "$compiler" pkg install . --prefix "$prefix"
 linter="$prefix/bin/zovlint$suffix"

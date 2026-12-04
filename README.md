@@ -65,6 +65,9 @@ The flat severity file is the current interface. See the
 for compiler frontend integration, and the [rule catalog](docs/rule-catalog.md)
 for the planned compiler-backed rules.
 
+See the [conservative fixes design](docs/fixes.md) for the planned edit
+validation and semantic lint boundaries.
+
 ## Tests
 
 | Check | Command |

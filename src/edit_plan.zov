@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::mem as mem;
+
+export type Edit = struct {
+    start: usize,
+    end: usize,
+    replacement: str,
+};
+
+export type PlanError = enum {
+    Stale,
+    Empty,
+    InvalidRange,
+    Conflict,
+    SizeOverflow,
+};
+
+fn boundary(source: str, offset: usize) bool = {
+    if (offset == source.len) { return true; };
+    return (source.data[offset] & 192u8) != 128u8;
+};
+
+fn copy_bytes(output: *u8, offset: usize, value: str) void = {
+    for (let i in 0..value.len) {
+        output[offset + i] = value.data[i];
+    };
+};
+
+// The caller supplies UTF-8 snapshots and replacement text. This creates
+// a candidate only. It does not establish applicability or semantic safety.
+export fn candidate(snapshot: str, current: str, edits: []Edit) (String | PlanError) = {
+    if (snapshot != current) { return PlanError::Stale; };
+    if (edits.len == 0usize) { return PlanError::Empty; };
+    let mut remaining = snapshot.len;
+    let mut added = 0usize;
+    let mut previous_end = 0usize;
+    let mut previous_insert = false;
+    for (let i in 0..edits.len) {
+        let edit = edits[i];
+        if (edit.start > edit.end || edit.end > snapshot.len) {
+            return PlanError::InvalidRange;
+        };
+        if (!boundary(snapshot, edit.start) || !boundary(snapshot, edit.end)) {
+            return PlanError::InvalidRange;
+        };
+        let insertion = edit.start == edit.end;
+        if (insertion && edit.replacement.len == 0usize) {
+            return PlanError::Empty;
+        };
+        if (i != 0usize && (edit.start < previous_end ||
+            (edit.start == previous_end && (insertion || previous_insert)))) {
+            return PlanError::Conflict;
+        };
+        previous_end = edit.end;
+        previous_insert = insertion;
+        remaining -= edit.end - edit.start;
+        if (edit.replacement.len > ~0usize - added) {
+            return PlanError::SizeOverflow;
+        };
+        added += edit.replacement.len;
+    };
+    if (added >= ~0usize - remaining) { return PlanError::SizeOverflow; };
+    let length = remaining + added;
+    let capacity = length + 1usize;
+    let output = mem::alloc[u8](capacity);
+    let mut written = 0usize;
+    let mut cursor = 0usize;
+    for (let i in 0..edits.len) {
+        let edit = edits[i];
+        copy_bytes(output, written, snapshot[cursor..edit.start]);
+        written += edit.start - cursor;
+        copy_bytes(output, written, edit.replacement);
+        written += edit.replacement.len;
+        cursor = edit.end;
+    };
+    copy_bytes(output, written, snapshot[cursor..snapshot.len]);
+    output[length] = 0u8;
+    return String::fromowned(output, length, capacity);
+};
+
+fn expect_error(result: (String | PlanError), expected: PlanError) void = {
+    match (result) {
+        case let preview: String => {
+            preview.free();
+            assert(false);
+        },
+        case let problem: PlanError => { assert(problem == expected); },
+    };
+};
+
+test "build candidate from adjacent replacements and an insertion" {
+    let edits: [3]Edit = [
+        Edit{ start = 0usize, end = 1usize, replacement = "A" },
+        Edit{ start = 1usize, end = 2usize, replacement = "BC" },
+        Edit{ start = 3usize, end = 3usize, replacement = "!" },
+    ];
+    match (candidate("abc", "abc", edits[0..3])) {
+        case let preview: String => {
+            assert(preview.view() == "ABCc!");
+            preview.free();
+        },
+        case _ => { assert(false); },
+    };
+};
+
+test "reject stale snapshots and invalid byte ranges" {
+    let edits: [1]Edit = [
+        Edit{ start = 1usize, end = 2usize, replacement = "" },
+    ];
+    expect_error(candidate("abc", "abd", edits[0..1]), PlanError::Stale);
+    expect_error(candidate("a", "a", edits[0..1]), PlanError::InvalidRange);
+    expect_error(candidate("é", "é", edits[0..1]), PlanError::InvalidRange);
+    expect_error(candidate("abc", "abc", edits[0..0]), PlanError::Empty);
+};
+
+test "reject overlaps and ambiguous insertion boundaries" {
+    let overlapping: [2]Edit = [
+        Edit{ start = 0usize, end = 2usize, replacement = "" },
+        Edit{ start = 1usize, end = 3usize, replacement = "" },
+    ];
+    let boundary: [2]Edit = [
+        Edit{ start = 0usize, end = 2usize, replacement = "" },
+        Edit{ start = 2usize, end = 2usize, replacement = "x" },
+    ];
+    let tied: [2]Edit = [
+        Edit{ start = 1usize, end = 1usize, replacement = "x" },
+        Edit{ start = 1usize, end = 1usize, replacement = "y" },
+    ];
+    expect_error(candidate("abc", "abc", overlapping[0..2]), PlanError::Conflict);
+    expect_error(candidate("abc", "abc", boundary[0..2]), PlanError::Conflict);
+    expect_error(candidate("abc", "abc", tied[0..2]), PlanError::Conflict);
+};
+
+test "reject reversed ranges and unsorted batches" {
+    let reversed: [1]Edit = [
+        Edit{ start = 2usize, end = 1usize, replacement = "" },
+    ];
+    let unsorted: [2]Edit = [
+        Edit{ start = 2usize, end = 3usize, replacement = "" },
+        Edit{ start = 0usize, end = 1usize, replacement = "" },
+    ];
+    expect_error(candidate("abc", "abc", reversed[0..1]), PlanError::InvalidRange);
+    expect_error(candidate("abc", "abc", unsorted[0..2]), PlanError::Conflict);
+};
+
+test "delete the entire buffer and preserve an empty candidate" {
+    let edits: [1]Edit = [
+        Edit{ start = 0usize, end = 3usize, replacement = "" },
+    ];
+    match (candidate("abc", "abc", edits[0..1])) {
+        case let preview: String => {
+            assert(preview.view() == "");
+            preview.free();
+        },
+        case _ => { assert(false); },
+    };
+};

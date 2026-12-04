@@ -2,3 +2,6 @@
 /zov.lock
 /dist/
 /compiler/
+/.zov-test-bin
+/.zov-test-bin.exe
+/.zov-test-bin.dSYM/
