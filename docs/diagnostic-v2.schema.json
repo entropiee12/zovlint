@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "zovlint diagnostic JSON Lines record v2",
+  "type": "object",
+  "required": ["version", "kind", "id", "severity", "message"],
+  "properties": {
+    "version": {"const": 2},
+    "kind": {"enum": ["lint", "compiler", "error"]},
+    "id": {"type": "string", "minLength": 1},
+    "severity": {"enum": ["warning", "error"]},
+    "message": {"type": "string", "minLength": 1},
+    "location": {"$ref": "#/$defs/location"},
+    "related": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["message", "location"],
+        "properties": {
+          "message": {"type": "string", "minLength": 1},
+          "location": {"$ref": "#/$defs/location"}
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["applicability", "message"],
+        "properties": {
+          "applicability": {"const": "advisory"},
+          "message": {"type": "string", "minLength": 1},
+          "location": {"$ref": "#/$defs/location"}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "lint"}}},
+      "then": {
+        "required": ["location"],
+        "properties": {
+          "id": {"pattern": "^ZL[0-9]{3}$"},
+          "location": {"required": ["span"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "compiler"}}},
+      "then": {
+        "required": ["location"],
+        "properties": {
+          "severity": {"const": "error"},
+          "location": {"required": ["span"]}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"kind": {"const": "error"}}},
+      "then": {
+        "properties": {
+          "id": {"enum": ["usage", "config", "input", "suppression", "analysis", "output"]},
+          "severity": {"const": "error"}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "location": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "span": {"$ref": "#/$defs/span"}
+      }
+    },
+    "span": {
+      "description": "Half-open source byte range. The protocol requires start <= end <= source length outside structural schema validation.",
+      "type": "object",
+      "required": ["start", "end", "line", "column", "end_line", "end_column"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 0},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "end_column": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}
