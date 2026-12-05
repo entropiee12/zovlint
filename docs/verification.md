@@ -41,7 +41,10 @@ Record exact linter and compiler commits, build mode, executable hashes,
 OS and architecture, CPU model, runner type, filesystem, input bytes and
 file count, rule settings, and the complete invocation. Use stable relative
 input paths and publish a hash of the ordered input manifest with per-file
-content hashes. Measure the executable from the release archive when
+content hashes. Encode the manifest as UTF-8 JSON Lines, one `[path, sha256]`
+array per input in invocation order, with forward-slash paths relative to
+recorded corpus roots and lowercase hexadecimal digests. Serialize without
+extra whitespace and terminate each record with LF. Measure the executable from the release archive when
 evaluating a release.
 
 Use two workloads:
@@ -81,9 +84,11 @@ The pilot used `zovlint --json` with the 12 top-level `.zov` files from
 the compiler checkout at `67363f7`, sorted by path, followed by
 `src/main.zov`. The executable SHA-256 was
 `11402c35b0bef97190c87836884ef12b26ecc86321c08889b9960fdc7c093bbe`.
-The SHA-256 of the concatenated binary per-file SHA-256 digests was
+The pilot recorded a content-only SHA-256 digest of the concatenated binary
+per-file SHA-256 digests. It was
 `36aa3b82def3aad2b3aac7d291b9359a0cc92f91878a6c39ddffbd6e55d402da`.
-These numbers are a tooling sanity check before the compiler adapter exists.
+The pilot did not capture a path-and-content manifest. These numbers are a
+tooling sanity check before the compiler adapter exists.
 
 ## Rollout and release gates
 
