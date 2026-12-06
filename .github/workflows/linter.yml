@@ -3,7 +3,7 @@ name: Linter compatibility
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, stable]
 
 permissions:
   contents: read
