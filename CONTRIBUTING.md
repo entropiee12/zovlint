@@ -19,3 +19,6 @@ In the PR, link the relevant issue and record the checks you ran, the
 compiler revision, the platforms tested, and any failures or gaps. Disclose
 material AI assistance. Keep local paths, build output, and credentials out
 of commits.
+## GitHub releases
+
+Format contributor thanks as a simple list of GitHub usernames, for example: `Thanks to @entropiee1, @entropiee2, and @entropiee3.` Do not describe what each contributor did in the thanks list.
