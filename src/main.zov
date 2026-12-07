@@ -210,6 +210,7 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
     let mut line_start = 0usize;
     let mut terminal = false;
     let mut valid = true;
+    let mut compiler_rejected = false;
     let mut spans = vec::new[TokenSpan]();
     defer spans.free();
     for (let index in 1usize..lines.length) {
@@ -223,7 +224,20 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
             continue;
         };
         if (text::startswith(record, "E ")) {
-            error("{path}: compiler rejected syntax: {record}");
+            let fields = split::splitbyte(record, 32u8);
+            let mut start = 0usize;
+            let mut end = 0usize;
+            if (fields.length != 5usize ||
+                !decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) ||
+                start > end || end > source.len) {
+                fields.free();
+                valid = false;
+                break;
+            };
+            error("{path}: compiler rejected syntax [{fields.get(3usize)}] at bytes {start}..{end}");
+            fields.free();
+            compiler_rejected = true;
             valid = false;
             break;
         };
@@ -260,7 +274,7 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
         };
     };
     if (!terminal) { valid = false; };
-    if (!valid) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
+    if (!valid && !compiler_rejected) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
     if (valid) {
         for (let index in 1usize..spans.length) {
             let previous = spans.get(index - 1usize);

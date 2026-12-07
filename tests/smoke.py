@@ -17,15 +17,15 @@ with TemporaryDirectory(prefix="zovlint-") as directory:
 
     # Generate whitespace violations here so repository whitespace checks pass.
     bad = root / "bad.zov"
-    original = b"\tif(true) {}; \r\nlast"
+    original = b"fn main() void = {\n\tif(true) {}; \r\n};"
     bad.write_bytes(original)
     findings = [json.loads(line) for line in run("--json", bad.name).stdout.splitlines()]
     assert len(findings) == 4, findings
     assert {d["id"]: (d["line"], d["column"], d["start"], d["end"]) for d in findings} == {
-        "ZL001": (1, 1, 0, 1),
-        "ZL002": (1, 14, 13, 14),
-        "ZL003": (2, 5, 20, 20),
-        "ZL004": (1, 4, 3, 3),
+        "ZL001": (2, 1, 19, 20),
+        "ZL002": (2, 14, 32, 33),
+        "ZL003": (3, 3, 37, 37),
+        "ZL004": (2, 4, 22, 22),
     }, findings
     assert all(d["version"] == 1 and d["path"] == bad.name and
                d["severity"] == "warning" for d in findings)
