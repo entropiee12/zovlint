@@ -1,17 +1,12 @@
 # ADR 0001 · Compiler-backed lint analysis
 
-Status: Proposed for review · ENT-103
+Status: Implemented initial v2 syntax-view adapter · ENT-103 / ENT-7
 
 ## Decision
 
 Keep discovery, rule evaluation, diagnostic collection, and reporting in Zov.
-Use the Zov compiler as the authority for syntax. Start with the existing
-[compiler syntax view v1](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md)
-behind a replaceable adapter. The scanner in the standalone prototype is a
-temporary bootstrap for source-style checks. It cannot establish that the
-compiler accepts a file. Replace its grammar-sensitive use when the adapter
-lands, and leave whitespace and layout enforcement to zovfmt. ENT-104 owns the
-first rule catalog and compatibility policy.
+Use the Zov compiler as the authority for syntax through the existing
+[compiler syntax view v2](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md). The current adapter validates the complete protocol and uses compiler token spans for ZL004. Line-oriented style rules run only after a successful parse. The compiler remains a runtime dependency; whitespace and layout enforcement belongs to zovfmt. Full recoverable diagnostics and lifetime guarantees remain part of ENT-7.
 
 ```mermaid
 flowchart LR
@@ -71,7 +66,7 @@ transport and platform calls. Use bounded input and output, a deadline,
 and child cleanup. Validate exact byte transport on Windows as part of the
 adapter work, especially for CRLF and redirected binary streams.
 
-The view starts with `ZOV-SYNTAX 1`. Decode `T`, `S`, `B`, and `I` records
+The view starts with `ZOV-SYNTAX 2`. Decode `T`, `S`, `B`, `I`, and `D` records
 to structured facts. Trivia is a slice between tokens. Validate numeric
 fields, range bounds, token order, record shape, and the single terminal
 record. The view documents limits of 4 MiB, 250,000 tokens, and 128 nesting
@@ -116,16 +111,15 @@ own semantic rules and validated fixes.
 ## Dependencies and migration
 
 1. Build and install zovlint as its own Zov package. The compiler builds
-   without zovlint. Pin a compiler revision in linter CI and probe the syntax
-   protocol rather than inferring availability from the compiler version.
+   without zovlint. Pin a compiler revision in linter CI and validate the
+   syntax protocol rather than inferring availability from the compiler version.
 2. Add the v1 adapter with real-compiler fixtures for accepted input,
    malformed input, UTF-8 and CRLF byte ranges, and platform transport.
    Replace the prototype's token scan and remove formatting-only rules from
    the proposed first-release catalog.
-3. When ENT-7 delivers a stable lossless frontend with explicit recovery and
-   lifetime contracts, implement a second provider behind the same interface.
-   Compare both providers on the supported fixture corpus before switching
-   defaults. Rules should depend on facts rather than the wire format.
+3. Keep protocol parsing behind the frontend adapter. Move rules to structured
+   facts as additional syntax and recovery records become stable. Rules should
+   depend on facts rather than wire-format details.
 
 ### Cutover gate
 

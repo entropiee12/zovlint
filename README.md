@@ -38,6 +38,7 @@ The executable is `target/zovlint` (`target/zovlint.exe` on Windows).
 ./target/zovlint file.zov
 ./target/zovlint --json file.zov
 ./target/zovlint --config severity.conf file.zov
+./target/zovlint --compiler /path/to/zov file.zov
 ```
 
 | Input or mode | Behavior |
@@ -45,8 +46,9 @@ The executable is `target/zovlint` (`target/zovlint.exe` on Windows).
 | Explicit files | Lint one or more files without changing them. |
 | `--json` | Write one JSON object per finding to stdout. |
 | `--config PATH` | Read severity overrides from the selected file. |
+| `--compiler PATH` | Select the Zov compiler used for syntax analysis. Defaults to `ZOV` or `zov` on `PATH`. |
 
-The linter checks four source-style rules. Warnings alone exit with status 0.
+The linter checks four source-style rules. It uses `zov syntax --view-v2` to tokenize and validate each file before reporting linter findings. Set `ZOV` or pass `--compiler PATH` to select the compiler. A compiler syntax error is reported as an analysis failure, and that file produces no style findings. Warnings alone exit with status 0.
 See the [specification](SPEC.md) for rule IDs, diagnostic fields, and exit codes.
 
 ## Configuration

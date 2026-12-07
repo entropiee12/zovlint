@@ -21,6 +21,7 @@ if actual != sys.argv[1]:
     sys.exit(f"Expected {sys.argv[1]}, got {actual}")
 PYCODE
 
+export ZOV="$compiler"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 source="$PWD/src/edit_plan.zov"
