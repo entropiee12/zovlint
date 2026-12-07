@@ -203,8 +203,10 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
         return false;
     };
 
-    let mut previous_end = 0usize;
     let mut previous_control = false;
+    let mut previous_end = 0usize;
+    let mut in_header = false;
+    let mut expect_header = false;
     let mut source_cursor = 0usize;
     let mut current_line = 1usize;
     let mut line_start = 0usize;
@@ -251,7 +253,7 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
             let mut start = 0usize;
             let mut end = 0usize;
             if (!decimal_field(fields.get(1usize), &mut start) ||
-                !decimal_field(fields.get(2usize), &mut end) || start > end ||
+                !decimal_field(fields.get(2usize), &mut end) || start >= end ||
                 end > source.len || start < previous_end) {
                 fields.free();
                 valid = false;
@@ -276,14 +278,36 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
     if (!terminal) { valid = false; };
     if (!valid && !compiler_rejected) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
     if (valid) {
-        for (let index in 1usize..spans.length) {
-            let previous = spans.get(index - 1usize);
+        for (let index in 0..spans.length) {
             let current = spans.get(index);
-            let previous_token = source[previous.start..previous.end];
             let token = source[current.start..current.end];
-            previous_control = previous_token == "if" || previous_token == "while" ||
-                               previous_token == "for" || previous_token == "match";
-            if (previous_control && token == "(" && current.start == previous.end) {
+            if (in_header) {
+                if (token.len > 0usize && token.data[token.len - 1usize] == 62u8) {
+                    in_header = false;
+                };
+                previous_control = false;
+                continue;
+            };
+            if (expect_header) {
+                expect_header = false;
+                if (token == "<") {
+                    in_header = true;
+                    previous_control = false;
+                    continue;
+                };
+                if (token.len >= 2usize && token.data[0usize] == 60u8 &&
+                    token.data[token.len - 1usize] == 62u8) {
+                    previous_control = false;
+                    continue;
+                };
+            };
+            if (token == "use") {
+                expect_header = true;
+                previous_control = false;
+                previous_end = current.end;
+                continue;
+            };
+            if (previous_control && token == "(" && current.start == previous_end) {
                 while (source_cursor < current.start) {
                     if (source.data[source_cursor] == 10u8) {
                         current_line += 1usize;
@@ -295,6 +319,9 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
                      current.start - line_start + 1usize,
                      current.start, current.start);
             };
+            previous_control = token == "if" || token == "while" ||
+                               token == "for" || token == "match";
+            previous_end = current.end;
         };
     };
     return valid;
