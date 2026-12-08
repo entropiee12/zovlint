@@ -1,17 +1,16 @@
 # ADR 0001 · Compiler-backed lint analysis
 
-Status: Proposed for review · ENT-103
+Status: Implemented v3 syntax-view adapter · ENT-103 / ENT-7
 
 ## Decision
 
 Keep discovery, rule evaluation, diagnostic collection, and reporting in Zov.
-Use the Zov compiler as the authority for syntax. Start with the existing
-[compiler syntax view v1](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md)
-behind a replaceable adapter. The scanner in the standalone prototype is a
-temporary bootstrap for source-style checks. It cannot establish that the
-compiler accepts a file. Replace its grammar-sensitive use when the adapter
-lands, and leave whitespace and layout enforcement to zovfmt. ENT-104 owns the
-first rule catalog and compatibility policy.
+Use the Zov compiler as the authority for syntax through the versioned
+[compiler syntax view](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md).
+The adapter validates the complete v3 protocol and uses compiler token spans
+for ZL004. Line-oriented style rules run only after a successful parse. The
+compiler remains a runtime dependency; whitespace and layout enforcement
+belongs to zovfmt.
 
 ```mermaid
 flowchart LR
@@ -62,7 +61,7 @@ identity. ENT-107 owns the validation protocol for future edits.
 ## Frontend adapter and recovery
 
 Resolve the compiler from an explicit tool path when supplied, otherwise from
-`PATH`. Invoke it directly with the argument vector `syntax --view-v1`. Send
+`PATH`. Invoke it directly with the argument vector `syntax --view-v3`. Send
 the same bytes the linter owns through stdin. Keep stdout as protocol bytes
 and capture stderr separately. The existing `std::proc::run` inherits streams
 and returns an exit status, so this requires a small process I/O adapter until
@@ -71,16 +70,16 @@ transport and platform calls. Use bounded input and output, a deadline,
 and child cleanup. Validate exact byte transport on Windows as part of the
 adapter work, especially for CRLF and redirected binary streams.
 
-The view starts with `ZOV-SYNTAX 1`. Decode `T`, `S`, `B`, and `I` records
+The view starts with `ZOV-SYNTAX 3`. Decode `T`, `S`, `B`, `I`, and `D` records
 to structured facts. Trivia is a slice between tokens. Validate numeric
-fields, range bounds, token order, record shape, and the single terminal
-record. The view documents limits of 4 MiB, 250,000 tokens, and 128 nesting
-levels. Apply the source-size bound before spawning the child. Only publish
-facts after `OK` and successful child exit.
+fields, range bounds, token order, record shape, diagnostic count, and the
+single `END` terminal record. The view documents limits of 4 MiB, 250,000
+tokens, and 128 nesting levels. Apply the source-size bound before spawning
+the child. Only publish facts after `END 0` and successful child exit.
 
-- A terminal `E` discards all provisional facts for that file. Report the
-  compiler diagnostic separately and continue with other files. A `LIMIT`
-  record is an analysis failure rather than a lint rule finding.
+- Each `E` discards all provisional facts for that file. Report every compiler
+  diagnostic separately and continue with other files. A `LIMIT` record is an
+  analysis failure rather than a lint rule finding.
 - Unknown versions, malformed or incomplete reports, extra records after a
   terminal record, and nonzero child exits are analysis failures. A requested
   scan with any such failure cannot report a clean result.
@@ -116,16 +115,15 @@ own semantic rules and validated fixes.
 ## Dependencies and migration
 
 1. Build and install zovlint as its own Zov package. The compiler builds
-   without zovlint. Pin a compiler revision in linter CI and probe the syntax
-   protocol rather than inferring availability from the compiler version.
+   without zovlint. Pin a compiler revision in linter CI and validate the
+   syntax protocol rather than inferring availability from the compiler version.
 2. Add the v1 adapter with real-compiler fixtures for accepted input,
    malformed input, UTF-8 and CRLF byte ranges, and platform transport.
    Replace the prototype's token scan and remove formatting-only rules from
    the proposed first-release catalog.
-3. When ENT-7 delivers a stable lossless frontend with explicit recovery and
-   lifetime contracts, implement a second provider behind the same interface.
-   Compare both providers on the supported fixture corpus before switching
-   defaults. Rules should depend on facts rather than the wire format.
+3. Keep protocol parsing behind the frontend adapter. Move rules to structured
+   facts as additional syntax and recovery records become stable. Rules should
+   depend on facts rather than wire-format details.
 
 ### Cutover gate
 
