@@ -31,6 +31,16 @@ with TemporaryDirectory(prefix="zovlint-") as directory:
                d["severity"] == "warning" for d in findings)
     assert b"[ZL004]" in run(bad.name).stdout
 
+    malformed = root / "malformed.zov"
+    malformed.write_text(
+        "fn broken_one() void = { let value = ; };\n"
+        "fn recovered() void = {};\n"
+        "fn broken_two() void = { let value = ; };\n"
+    )
+    rejected = run("--json", malformed.name, status=2)
+    assert not rejected.stdout, rejected.stdout
+    assert rejected.stderr.count(b"compiler rejected syntax [E0202]") == 2, rejected.stderr
+
     good = root / "good.zov"
     good.write_bytes(
         b'use /* if( */ <if(test).h> as c;\r\n'

@@ -167,7 +167,7 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
     let mut args = vec::new[str]();
     defer args.free();
     args.push("syntax");
-    args.push("--view-v2");
+    args.push("--view-v3");
     args.push("--input");
     args.push(path);
     args.push("--output");
@@ -198,7 +198,7 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
     defer output.free();
     let lines = split::lines(output.view());
     defer lines.free();
-    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 2") {
+    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 3") {
         error("zovlint: unsupported compiler syntax protocol for {path}");
         return false;
     };
@@ -213,6 +213,8 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
     let mut terminal = false;
     let mut valid = true;
     let mut compiler_rejected = false;
+    let mut diagnostic_count = 0usize;
+    let mut complete = false;
     let mut spans = vec::new[TokenSpan]();
     defer spans.free();
     for (let index in 1usize..lines.length) {
@@ -221,15 +223,11 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
             if (record.len != 0usize) { valid = false; };
             continue;
         };
-        if (record == "OK") {
-            terminal = true;
-            continue;
-        };
         if (text::startswith(record, "E ")) {
             let fields = split::splitbyte(record, 32u8);
             let mut start = 0usize;
             let mut end = 0usize;
-            if (fields.length != 5usize ||
+            if (fields.length != 5usize || fields.get(3usize).len == 0usize ||
                 !decimal_field(fields.get(1usize), &mut start) ||
                 !decimal_field(fields.get(2usize), &mut end) ||
                 start > end || end > source.len) {
@@ -239,9 +237,25 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
             };
             error("{path}: compiler rejected syntax [{fields.get(3usize)}] at bytes {start}..{end}");
             fields.free();
+            diagnostic_count += 1usize;
             compiler_rejected = true;
             valid = false;
-            break;
+            continue;
+        };
+        if (text::startswith(record, "END ")) {
+            let fields = split::splitbyte(record, 32u8);
+            let mut reported_errors = 0usize;
+            if (fields.length != 2usize ||
+                !decimal_field(fields.get(1usize), &mut reported_errors) ||
+                reported_errors != diagnostic_count) {
+                valid = false;
+            } else {
+                complete = true;
+            };
+            fields.free();
+            terminal = true;
+            if (diagnostic_count != 0usize) { valid = false; };
+            continue;
         };
         if (text::startswith(record, "T ")) {
             let fields = split::splitbyte(record, 32u8);
@@ -275,8 +289,11 @@ fn lint_tokens(source: str, path: str, settings: &Settings,
             break;
         };
     };
-    if (!terminal) { valid = false; };
+    if (!terminal || !complete) { valid = false; };
     if (!valid && !compiler_rejected) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
+    if (!valid && compiler_rejected && (!terminal || !complete)) {
+        error("zovlint: invalid or incomplete compiler syntax report for {path}");
+    };
     if (valid) {
         for (let index in 0..spans.length) {
             let current = spans.get(index);

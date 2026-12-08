@@ -1,12 +1,16 @@
 # ADR 0001 · Compiler-backed lint analysis
 
-Status: Implemented initial v2 syntax-view adapter · ENT-103 / ENT-7
+Status: Implemented v3 syntax-view adapter · ENT-103 / ENT-7
 
 ## Decision
 
 Keep discovery, rule evaluation, diagnostic collection, and reporting in Zov.
-Use the Zov compiler as the authority for syntax through the existing
-[compiler syntax view v2](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md). The current adapter validates the complete protocol and uses compiler token spans for ZL004. Line-oriented style rules run only after a successful parse. The compiler remains a runtime dependency; whitespace and layout enforcement belongs to zovfmt. Full recoverable diagnostics and lifetime guarantees remain part of ENT-7.
+Use the Zov compiler as the authority for syntax through the versioned
+[compiler syntax view](https://github.com/entropiee12/zov/blob/master/docs/syntax-view.md).
+The adapter validates the complete v3 protocol and uses compiler token spans
+for ZL004. Line-oriented style rules run only after a successful parse. The
+compiler remains a runtime dependency; whitespace and layout enforcement
+belongs to zovfmt.
 
 ```mermaid
 flowchart LR
@@ -57,7 +61,7 @@ identity. ENT-107 owns the validation protocol for future edits.
 ## Frontend adapter and recovery
 
 Resolve the compiler from an explicit tool path when supplied, otherwise from
-`PATH`. Invoke it directly with the argument vector `syntax --view-v1`. Send
+`PATH`. Invoke it directly with the argument vector `syntax --view-v3`. Send
 the same bytes the linter owns through stdin. Keep stdout as protocol bytes
 and capture stderr separately. The existing `std::proc::run` inherits streams
 and returns an exit status, so this requires a small process I/O adapter until
@@ -66,16 +70,16 @@ transport and platform calls. Use bounded input and output, a deadline,
 and child cleanup. Validate exact byte transport on Windows as part of the
 adapter work, especially for CRLF and redirected binary streams.
 
-The view starts with `ZOV-SYNTAX 2`. Decode `T`, `S`, `B`, `I`, and `D` records
+The view starts with `ZOV-SYNTAX 3`. Decode `T`, `S`, `B`, `I`, and `D` records
 to structured facts. Trivia is a slice between tokens. Validate numeric
-fields, range bounds, token order, record shape, and the single terminal
-record. The view documents limits of 4 MiB, 250,000 tokens, and 128 nesting
-levels. Apply the source-size bound before spawning the child. Only publish
-facts after `OK` and successful child exit.
+fields, range bounds, token order, record shape, diagnostic count, and the
+single `END` terminal record. The view documents limits of 4 MiB, 250,000
+tokens, and 128 nesting levels. Apply the source-size bound before spawning
+the child. Only publish facts after `END 0` and successful child exit.
 
-- A terminal `E` discards all provisional facts for that file. Report the
-  compiler diagnostic separately and continue with other files. A `LIMIT`
-  record is an analysis failure rather than a lint rule finding.
+- Each `E` discards all provisional facts for that file. Report every compiler
+  diagnostic separately and continue with other files. A `LIMIT` record is an
+  analysis failure rather than a lint rule finding.
 - Unknown versions, malformed or incomplete reports, extra records after a
   terminal record, and nonzero child exits are analysis failures. A requested
   scan with any such failure cannot report a clean result.
