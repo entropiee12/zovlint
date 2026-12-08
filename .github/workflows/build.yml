@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: entropiee12/zov
-          ref: 58e7d38eecf599ee87c1873febde1bd68cd0c2b1
+          ref: d5d96dfc0fb85c6a7448b81ecf57fc0c669e8553
           path: compiler
 
       - uses: actions/setup-python@v5
