@@ -1,10 +1,8 @@
 <p align="center">
-  <a href="https://zov-lang.pages.dev/about/brand/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://zov-lang.pages.dev/assets/zovi/white-transparent/zovi-white-transparent-64.png">
-      <img src="https://zov-lang.pages.dev/assets/zovi/black-transparent/zovi-black-transparent-64.png" alt="Zovi, the Zov mascot" width="48" />
-    </picture><br />View the Zovi brand guide
-  </a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://zov-lang.pages.dev/assets/zovi/white-transparent/zovi-white-transparent-64.png">
+    <img src="https://zov-lang.pages.dev/assets/zovi/black-transparent/zovi-black-transparent-64.png" alt="Zovi, the Zov mascot" width="48" />
+  </picture>
 </p>
 
 # zovlint
@@ -108,3 +106,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution and pull request standar
 ## License
 
 The linter is licensed under [GPL-3.0-only](LICENSE). See [LICENSING.md](LICENSING.md) for component scope and third-party notices.
+
+[Zovi brand guide](https://zov-lang.pages.dev/about/brand/)
