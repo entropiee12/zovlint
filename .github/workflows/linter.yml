@@ -9,15 +9,40 @@ permissions:
   contents: read
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        name: Classify changed paths (unknown means full CI)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "run=$(python3 tools/changed_components.py)" >> "$GITHUB_OUTPUT"
   builds:
+    if: needs.classify.outputs.run == 'true'
+    needs: [classify]
     uses: ./.github/workflows/build.yml
   required:
     name: Linter CI
-    needs: builds
+    needs: [classify, builds]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform
         env:
           MATRIX_RESULT: ${{ needs.builds.result }}
-        run: test "$MATRIX_RESULT" = success
+          CLASSIFICATION: ${{ needs.classify.outputs.run }}
+        run: |
+          if [ "$CLASSIFICATION" = false ]; then
+            test "$MATRIX_RESULT" = skipped
+          elif [ "$CLASSIFICATION" = true ]; then
+            test "$MATRIX_RESULT" = success
+          else
+            echo "Missing classification; refusing to accept skipped CI"
+            exit 1
+          fi
