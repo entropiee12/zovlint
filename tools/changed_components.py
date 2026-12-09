@@ -6,11 +6,11 @@ import sys
 
 
 def classify(paths):
-    documentation = ("README.md", "SPEC.md", "LICENSE", "docs/", ".github/pull_request_template.md", "AGENTS.md", "CONTRIBUTING.md")
+    documentation = {"README.md", "SPEC.md", "LICENSE", ".github/pull_request_template.md", "AGENTS.md", "CONTRIBUTING.md"}
     for path in paths:
         if not path or path.startswith("/") or ".." in path.split("/"):
             return True
-        if path.startswith(documentation):
+        if path in documentation or (path.startswith("docs/") and path.endswith(".md")):
             continue
         return True
     return not paths
@@ -43,6 +43,9 @@ def changed_paths(base, head):
 
 if __name__ == "__main__":
     try:
+        if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+            print("true")
+            raise SystemExit(0)
         base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
         if not base or not head:
             raise ValueError("missing base/head SHA")
