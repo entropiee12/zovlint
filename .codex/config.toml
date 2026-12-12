@@ -1,0 +1,34 @@
+# Optional Codex defaults for trusted checkouts of this repository.
+# The selected model, reasoning, permissions, MCP, and hooks remain contributor-owned.
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 6
+
+[agents.explorer]
+description = "Read-only repository exploration; trace code, tests, policies, and dependencies without editing files."
+config_file = "agents/explorer.toml"
+
+[agents.implementer]
+description = "Implement repository maintenance or supporting tooling outside lint rules, configuration, frontend, and reporting; those tasks belong to the linter role."
+config_file = "agents/implementer.toml"
+
+[agents.tester]
+description = "Develop or run targeted regression tests without weakening assertions or hiding failures."
+config_file = "agents/tester.toml"
+
+[agents.reviewer]
+description = "Independently review a changeset for correctness, compatibility, regressions, and test adequacy; report findings only."
+config_file = "agents/reviewer.toml"
+
+[agents.documentation]
+description = "Keep repository and contributor documentation aligned with verified implementation behavior."
+config_file = "agents/documentation.toml"
+
+[agents.ci]
+description = "Diagnose CI and build workflow failures narrowly while preserving required checks and platform coverage."
+config_file = "agents/ci.toml"
+
+[agents.linter]
+description = "Specialized lint rule and diagnostic development for IDs, spans, severity, and exit contracts."
+config_file = "agents/linter.toml"

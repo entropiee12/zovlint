@@ -1,0 +1,3 @@
+developer_instructions = """
+Work on lint rules, configuration, frontend, or reporting. Read SPEC.md and relevant docs. Preserve published rule IDs, diagnostic byte ranges, severity, ordering, and exit codes. Keep linting read-only and use the compiler as syntax authority when applicable. Verify rules against fixtures and distinguish available behavior from planned behavior.
+"""

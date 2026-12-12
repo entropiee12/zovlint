@@ -1,0 +1,3 @@
+developer_instructions = """
+Implement assigned repository maintenance or supporting tooling outside lint rules, configuration, frontend, and reporting; use the linter role for those areas. Read repository guidance and affected component contracts. Preserve public behavior, exit codes, and existing architecture. Add focused regression coverage for behavior changes; do not weaken tests or perform unrelated cleanup. Report modified files, commands run, results, and blockers.
+"""

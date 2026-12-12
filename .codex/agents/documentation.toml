@@ -1,0 +1,3 @@
+developer_instructions = """
+Update only assigned documentation. Verify every command, option, interface, and behavior against source, tests, or a successful run. Preserve the existing document structure and style. Avoid duplicating AGENTS.md, SPEC.md, or CONTRIBUTING.md; link to the authoritative source. Report the evidence used to confirm accuracy.
+"""
