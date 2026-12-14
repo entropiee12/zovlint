@@ -48,6 +48,10 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install pkgconf libgit2 curl
 
+      - name: Configure Homebrew curl metadata
+        if: runner.os == 'macOS'
+        run: echo "PKG_CONFIG_PATH=$(brew --prefix curl)/lib/pkgconfig" >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         if: runner.os != 'Windows'
         with:
