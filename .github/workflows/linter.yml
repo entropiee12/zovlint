@@ -27,21 +27,56 @@ jobs:
     if: needs.classify.outputs.run == 'true'
     needs: [classify]
     uses: ./.github/workflows/build.yml
+  native-manager:
+    name: Native package-manager consumer smoke
+    if: needs.classify.outputs.run == 'true'
+    needs: [classify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: entropiee12/zov
+          ref: 8cd45fb1cd4b6948815ea27bbc5d8e89b6fc8bd7
+          path: compiler
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install native package-manager build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgit2-dev libcurl4-openssl-dev pkg-config
+
+      - name: Build the pinned native-manager compiler
+        run: make -C compiler USE_LIBTCC=0 zovc
+
+      - name: Install and verify zovlint through native zov pkg
+        env:
+          TARGET: linux-x86_64
+          ZOV: ${{ github.workspace }}/compiler/zovc
+          ZOVC: ${{ github.workspace }}/compiler/zovc
+        run: bash tools/check-platform.sh "$TARGET" "$ZOV" python3
   required:
     name: Linter CI
-    needs: [classify, builds]
+    needs: [classify, builds, native-manager]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform
         env:
           MATRIX_RESULT: ${{ needs.builds.result }}
+          NATIVE_MANAGER_RESULT: ${{ needs.native-manager.result }}
           CLASSIFICATION: ${{ needs.classify.outputs.run }}
         run: |
           if [ "$CLASSIFICATION" = false ]; then
             test "$MATRIX_RESULT" = skipped
+            test "$NATIVE_MANAGER_RESULT" = skipped
           elif [ "$CLASSIFICATION" = true ]; then
             test "$MATRIX_RESULT" = success
+            test "$NATIVE_MANAGER_RESULT" = success
           else
             echo "Missing classification; refusing to accept skipped CI"
             exit 1
