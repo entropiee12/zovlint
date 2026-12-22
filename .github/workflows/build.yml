@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: entropiee12/zov
-          ref: 497f15e5548add3449fe34732b1fd2542ce5c406
+          ref: 63ba09023d7ec393dbfdac2bfc1613caa12a3a0a
           path: compiler
 
       - name: Install native package manager dependencies (Linux)

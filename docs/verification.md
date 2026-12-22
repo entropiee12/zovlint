@@ -1,8 +1,13 @@
 # Verification, performance, and release acceptance
 
 ENT-108 defines the acceptance plan for the compiler-backed linter. The
-current bootstrap linter runs its smoke suite, edit-planner tests, standard
-library pass, and archive checks. The matrix below describes the additional
+current suite runs style, semantic, edit-planner, publication, standard
+library and archive checks. [Semantic tests](../tests/semantic.py) use
+the pinned compiler to verify typed rules, severity overrides, byte ranges,
+guard recognition and idempotent fixes. [Failure tests](../tests/validation.py)
+exercise the file writer on all platforms. POSIX also runs compiler fault
+injection, including malformed reports, rejected candidates, concurrent
+edits and equivalent-byte file replacement. The matrix below describes the additional
 coverage required as the corresponding features land.
 
 ## Fixtures and expected diagnostics
