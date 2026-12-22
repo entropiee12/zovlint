@@ -2,49 +2,45 @@
 use std::env as env;
 use std::fs as fs;
 use std::io as io;
-use std::mem as mem;
-use std::proc as proc;
 use std::str as text;
 use std::strsplit as split;
 use std::vec as vec;
-use <stdio.h> as c;
-use <include/zovlint_syntax.h> as syntax;
+use frontend as front;
+use edit_plan as plan;
+use rules as rules;
+use fixes as fixes;
 
 type Settings = struct {
-    levels: [4]u8,
+    levels: [8]u8,
     json: bool,
-    seen: [4]bool,
+    fix: bool,
+    seen: [8]bool,
 };
 
 type Report = struct {
     errors: bool,
 };
 
-type TokenSpan = struct {
-    start: usize,
-    end: usize,
-};
-
-fn error[T](message: T) void = {
-    let output = "" + message;
-    let view: str = output.view();
-    c::fwrite(view.data as *void, 1usize, view.len, c::stderr);
-    output.free();
-    c::fputc(10, c::stderr);
-};
-
 fn rule_id(rule: usize) str = {
     if (rule == 0usize) { return "ZL001"; };
     if (rule == 1usize) { return "ZL002"; };
     if (rule == 2usize) { return "ZL003"; };
-    return "ZL004";
+    if (rule == 3usize) { return "ZL004"; };
+    if (rule == 4usize) { return "ZL008"; };
+    if (rule == 5usize) { return "ZL009"; };
+    if (rule == 6usize) { return "ZL010"; };
+    return "ZL011";
 };
 
 fn rule_message(rule: usize) str = {
     if (rule == 0usize) { return "Use spaces for indentation."; };
     if (rule == 1usize) { return "Remove trailing horizontal whitespace."; };
     if (rule == 2usize) { return "End the file with a newline."; };
-    return "Add a space before the control-flow parenthesis.";
+    if (rule == 3usize) { return "Add a space before the control-flow parenthesis."; };
+    if (rule == 4usize) { return "This condition compares a variable with itself."; };
+    if (rule == 5usize) { return "Use the boolean variable directly as the condition."; };
+    if (rule == 6usize) { return "This unwrap requires a non-null pointer. Check the guard or handle null explicitly."; };
+    return "Check this integer's origin before using it as a pointer.";
 };
 
 fn json_string(value: str) void = {
@@ -130,218 +126,63 @@ fn lint_lines(source: str, path: str, settings: &Settings, report: &mut Report) 
     };
 };
 
-fn decimal_field(value: str, parsed: &mut usize) bool = {
-    if (value.len == 0usize || value.len > 7usize) { return false; };
-    let mut number = 0usize;
-    for (let i in 0..value.len) {
-        let ch = value.data[i];
-        if (ch < 48u8 || ch > 57u8) { return false; };
-        number = number * 10usize + (ch - 48u8) as usize;
-        if (number > 4194304usize) { return false; };
+fn report_file(source: str, path: str, settings: &Settings,
+               report: &mut Report, findings: []rules::Finding) void = {
+    let mut line = 1usize;
+    let mut line_start = 0usize;
+    let mut cursor = 0usize;
+    for (let i in 0..findings.len) {
+        let f = findings[i];
+        while (cursor < f.start) {
+            if (source.data[cursor] == 10u8) {
+                line += 1usize;
+                line_start = cursor + 1usize;
+            };
+            cursor += 1usize;
+        };
+        emit(settings, report, path, f.rule, line, f.start - line_start + 1usize, f.start, f.end);
     };
-    *parsed = number;
-    return true;
+    lint_lines(source, path, settings, report);
 };
 
-fn lint_tokens(source: str, path: str, settings: &Settings,
-               report: &mut Report, compiler: str) bool = {
-    let path_buffer = mem::alloc[u8](4096usize);
-    let fd = syntax::zovlint_make_temp(path_buffer as *void, 4096usize,
-                                       "zovlint-syntax-");
-    if (fd < 0) {
-        mem::freeptr[u8](path_buffer);
-        error("zovlint: cannot create temporary syntax report");
-        return false;
+fn lint_file(identity: nullable *u8, source: str, path: str, settings: &Settings, report: &mut Report,
+             compiler: str, semantic: bool) bool = {
+    let mut tokens = vec::new[Token]();
+    defer tokens.free();
+    if (!front::load(source, path, compiler, semantic, &mut tokens)) { return false; };
+    let mut findings = vec::new[Finding]();
+    defer findings.free();
+    rules::collect(source, tokens.asslice(), &mut findings);
+    let mut edits = vec::new[Edit]();
+    defer edits.free();
+    if (settings.fix && settings.levels[5usize] != 0u8) {
+        for (let i in 0..findings.length) {
+            let f = findings.get(i);
+            if (f.cut_end != 0usize) {
+                edits.push(Edit{ start = f.cut_start, end = f.cut_end, replacement = "" });
+            };
+        };
     };
-    let mut path_len = 0usize;
-    while (path_len < 4096usize && path_buffer[path_len] != 0u8) { path_len += 1usize; };
-    if (path_len == 0usize || path_len >= 4096usize) {
-        syntax::zovlint_close_temp(fd);
-        mem::freeptr[u8](path_buffer);
-        error("zovlint: invalid temporary syntax report path");
-        return false;
+    if (edits.length == 0usize || !fixes::eligible(path, source, tokens.asslice())) {
+        report_file(source, path, settings, report, findings.asslice());
+        return true;
     };
-    let report_path = String::fromowned(path_buffer, path_len, 4096usize);
-    syntax::zovlint_close_temp(fd);
-
-    let mut args = vec::new[str]();
-    defer args.free();
-    args.push("syntax");
-    args.push("--view-v3");
-    args.push("--input");
-    args.push(path);
-    args.push("--output");
-    args.push(report_path.view());
-    let run_result = proc::run(compiler, args.asslice());
-    let exit_code = match (run_result) {
-        case let code: i32 => code,
-        case _ => {
-            error("zovlint: could not start compiler {compiler}");
-            fs::remove(report_path.view());
-            report_path.free();
+    let mut updated = vec::new[Finding]();
+    defer updated.free();
+    let result = fixes::apply(identity, source, path, compiler, tokens.asslice(), findings.asslice(),
+                              edits.asslice(), &mut updated);
+    match (result) {
+        case let candidate: String => {
+            front::error("{path}: applied {edits.length} validated edit(s)");
+            report_file(candidate.view(), path, settings, report, updated.asslice());
+            candidate.free();
+            return true;
+        },
+        case let problem: fixes::FixError => {
+            front::error("zovlint: {path}: {problem.message}");
             return false;
         },
     };
-    if (exit_code != 0i32) {
-        error("zovlint: compiler process failed for {path} with status {exit_code}");
-        fs::remove(report_path.view());
-        report_path.free();
-        return false;
-    };
-    let output_result = fs::readstr(report_path.view());
-    fs::remove(report_path.view());
-    report_path.free();
-    let output: String = match (output_result) {
-        case let value: String => value,
-        case _ => { error("zovlint: cannot read compiler syntax report for {path}"); return false; },
-    };
-    defer output.free();
-    let lines = split::lines(output.view());
-    defer lines.free();
-    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 3") {
-        error("zovlint: unsupported compiler syntax protocol for {path}");
-        return false;
-    };
-
-    let mut previous_control = false;
-    let mut previous_end = 0usize;
-    let mut in_header = false;
-    let mut expect_header = false;
-    let mut source_cursor = 0usize;
-    let mut current_line = 1usize;
-    let mut line_start = 0usize;
-    let mut terminal = false;
-    let mut valid = true;
-    let mut compiler_rejected = false;
-    let mut diagnostic_count = 0usize;
-    let mut complete = false;
-    let mut spans = vec::new[TokenSpan]();
-    defer spans.free();
-    for (let index in 1usize..lines.length) {
-        let record = lines.get(index);
-        if (terminal) {
-            if (record.len != 0usize) { valid = false; };
-            continue;
-        };
-        if (text::startswith(record, "E ")) {
-            let fields = split::splitbyte(record, 32u8);
-            let mut start = 0usize;
-            let mut end = 0usize;
-            if (fields.length != 5usize || fields.get(3usize).len == 0usize ||
-                !decimal_field(fields.get(1usize), &mut start) ||
-                !decimal_field(fields.get(2usize), &mut end) ||
-                start > end || end > source.len) {
-                fields.free();
-                valid = false;
-                break;
-            };
-            error("{path}: compiler rejected syntax [{fields.get(3usize)}] at bytes {start}..{end}");
-            fields.free();
-            diagnostic_count += 1usize;
-            compiler_rejected = true;
-            valid = false;
-            continue;
-        };
-        if (text::startswith(record, "END ")) {
-            let fields = split::splitbyte(record, 32u8);
-            let mut reported_errors = 0usize;
-            if (fields.length != 2usize ||
-                !decimal_field(fields.get(1usize), &mut reported_errors) ||
-                reported_errors != diagnostic_count) {
-                valid = false;
-            } else {
-                complete = true;
-            };
-            fields.free();
-            terminal = true;
-            if (diagnostic_count != 0usize) { valid = false; };
-            continue;
-        };
-        if (text::startswith(record, "T ")) {
-            let fields = split::splitbyte(record, 32u8);
-            if (fields.length != 3usize) {
-                fields.free();
-                valid = false;
-                break;
-            };
-            let mut start = 0usize;
-            let mut end = 0usize;
-            if (!decimal_field(fields.get(1usize), &mut start) ||
-                !decimal_field(fields.get(2usize), &mut end) || start >= end ||
-                end > source.len || start < previous_end) {
-                fields.free();
-                valid = false;
-                break;
-            };
-            spans.push(TokenSpan{ start = start, end = end });
-            previous_end = end;
-            fields.free();
-            continue;
-        };
-        let fields = split::splitbyte(record, 32u8);
-        let shaped = (fields.length == 5usize && fields.get(0usize) == "S") ||
-                     (fields.length == 4usize && fields.get(0usize) == "B") ||
-                     (fields.length == 6usize && fields.get(0usize) == "I") ||
-                     (fields.length == 6usize && fields.get(0usize) == "D");
-        fields.free();
-        if (!shaped) {
-            valid = false;
-            break;
-        };
-    };
-    if (!terminal || !complete) { valid = false; };
-    if (!valid && !compiler_rejected) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
-    if (!valid && compiler_rejected && (!terminal || !complete)) {
-        error("zovlint: invalid or incomplete compiler syntax report for {path}");
-    };
-    if (valid) {
-        for (let index in 0..spans.length) {
-            let current = spans.get(index);
-            let token = source[current.start..current.end];
-            if (in_header) {
-                if (token.len > 0usize && token.data[token.len - 1usize] == 62u8) {
-                    in_header = false;
-                };
-                previous_control = false;
-                continue;
-            };
-            if (expect_header) {
-                expect_header = false;
-                if (token == "<") {
-                    in_header = true;
-                    previous_control = false;
-                    continue;
-                };
-                if (token.len >= 2usize && token.data[0usize] == 60u8 &&
-                    token.data[token.len - 1usize] == 62u8) {
-                    previous_control = false;
-                    continue;
-                };
-            };
-            if (token == "use") {
-                expect_header = true;
-                previous_control = false;
-                previous_end = current.end;
-                continue;
-            };
-            if (previous_control && token == "(" && current.start == previous_end) {
-                while (source_cursor < current.start) {
-                    if (source.data[source_cursor] == 10u8) {
-                        current_line += 1usize;
-                        line_start = source_cursor + 1usize;
-                    };
-                    source_cursor += 1usize;
-                };
-                emit(settings, report, path, 3usize, current_line,
-                     current.start - line_start + 1usize,
-                     current.start, current.start);
-            };
-            previous_control = token == "if" || token == "while" ||
-                               token == "for" || token == "match";
-            previous_end = current.end;
-        };
-    };
-    return valid;
 };
 
 fn set_level(entry: str, settings: &mut Settings) bool = {
@@ -354,7 +195,7 @@ fn set_level(entry: str, settings: &mut Settings) bool = {
     if (value == "warning") { level = 1u8; }
     else if (value == "error") { level = 2u8; }
     else if (value != "off") { return false; };
-    for (let rule in 0..4usize) {
+    for (let rule in 0..8usize) {
         if (rule_id(rule) == id) {
             if (settings.seen[rule]) { return false; };
             settings.levels[rule] = level;
@@ -368,7 +209,7 @@ fn set_level(entry: str, settings: &mut Settings) bool = {
 fn load_settings(path: str, settings: &mut Settings) bool = {
     let input = match (fs::readstr(path)) {
         case let s: String => s,
-        case _ => { error("zovlint: cannot read config {path}"); return false; },
+        case _ => { front::error("zovlint: cannot read config {path}"); return false; },
     };
     defer input.free();
     let lines = split::lines(input.view());
@@ -379,7 +220,7 @@ fn load_settings(path: str, settings: &mut Settings) bool = {
         if (line.data[0usize] == 35u8) { continue; };
         if (!set_level(line, settings)) {
             let number = i + 1usize;
-            error("{path}:{number}: expected a unique rule ID with off, warning, or error");
+            front::error("{path}:{number}: expected a unique rule ID with off, warning, or error");
             return false;
         };
     };
@@ -389,8 +230,11 @@ fn load_settings(path: str, settings: &mut Settings) bool = {
 export fn main() i32 = {
     let mut settings: Settings;
     settings.json = false;
-    for (let rule in 0..4usize) {
-        settings.levels[rule] = 1u8;
+    settings.fix = false;
+    let mut enable_semantic = false;
+    for (let rule in 0..8usize) {
+        settings.levels[rule] = 0u8;
+        if (rule < 4usize) { settings.levels[rule] = 1u8; };
         settings.seen[rule] = false;
     };
     let mut paths = vec::new[str]();
@@ -408,49 +252,64 @@ export fn main() i32 = {
         if (literal) { paths.push(arg); }
         else if (arg == "--") { literal = true; }
         else if (arg == "--json") { settings.json = true; }
+        else if (arg == "--semantic") { enable_semantic = true; }
+        else if (arg == "--fix") { settings.fix = true; enable_semantic = true; }
         else if (arg == "--help" || arg == "-h") {
-            io::println("Usage: zovlint [--json] [--config PATH] [--compiler PATH] FILE ...");
+            io::println("Usage: zovlint [--json] [--semantic] [--fix] [--config PATH] [--compiler PATH] FILE ...");
+            io::println("  --semantic  Enable compiler-checked rules in addition to style checks.");
+            io::println("  --fix       Enable semantic checks and apply validated boolean simplifications.");
+            io::println("              Use only on standalone files with no concurrent writers.");
             return 0;
         } else if (arg == "--version") {
             io::println("zovlint 0.1.0");
             return 0;
         } else if (arg == "--config" || arg == "--compiler") {
             i += 1usize;
-            if (i >= env::argscount()) { error("zovlint: {arg} needs a path"); return 2; };
+            if (i >= env::argscount()) { front::error("zovlint: {arg} needs a path"); return 2; };
             if (arg == "--config") { config = env::argat(i); }
             else { compiler = env::argat(i); };
         } else if (text::startswith(arg, "-")) {
-            error("zovlint: unknown option {arg}");
+            front::error("zovlint: unknown option {arg}");
             return 2;
         } else {
             paths.push(arg);
         };
         i += 1usize;
     };
-    if (paths.length == 0usize) { error("zovlint: provide at least one file"); return 2; };
+    if (paths.length == 0usize) { front::error("zovlint: provide at least one file"); return 2; };
+    if (enable_semantic) {
+        for (let rule in 4usize..8usize) { settings.levels[rule] = 1u8; };
+    };
     if (config != "" && !load_settings(config, &mut settings)) { return 2; };
+    let mut semantic = false;
+    for (let rule in 4usize..8usize) {
+        if (settings.levels[rule] != 0u8) { semantic = true; };
+    };
     let mut report = Report{ errors = false };
     let mut failed = false;
     for (let index in 0..paths.length) {
         let path = paths.get(index);
-        if (fs::isdir(path)) {
-            error("zovlint: expected a source file: {path}");
+        if (!fs::isfile(path)) {
+            front::error("zovlint: expected a source file: {path}");
             failed = true;
             continue;
         };
+        let mut identity: nullable *u8 = null;
+        if (settings.fix && settings.levels[5usize] != 0u8) { identity = fixes::watch(path); };
         let result = fs::readstr(path);
         match (result) {
             case let source: String => {
-                if (lint_tokens(source.view(), path, &settings, &mut report, compiler)) {
-                    lint_lines(source.view(), path, &settings, &mut report);
-                } else { failed = true; };
+                if (!lint_file(identity, source.view(), path, &settings, &mut report, compiler, semantic)) {
+                    failed = true;
+                };
                 source.free();
             },
             case _ => {
-                error("zovlint: cannot read {path}");
+                front::error("zovlint: cannot read {path}");
                 failed = true;
             },
         };
+        fixes::unwatch(identity);
     };
     if (failed) { return 2; };
     if (report.errors) { return 1; };

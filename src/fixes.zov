@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::fs as fs;
+use std::mem as mem;
+use std::str as text;
+use std::vec as vec;
+use frontend as front;
+use edit_plan as plan;
+use rules as rules;
+use <include/zovlint_replace.h> as disk;
+
+export fn watch(path: str) nullable *u8 = {
+    let name = front::terminated(path);
+    defer mem::freeptr[u8](name);
+    return disk::zovlint_watch(name as *void) as nullable *u8;
+};
+
+export fn unwatch(identity: nullable *u8) void = {
+    match (identity) {
+        case let handle: *u8 => disk::zovlint_unwatch(handle as *void),
+        case _ => {},
+    };
+};
+
+fn utf8(source: str) bool = {
+    let mut i = 0usize;
+    while (i < source.len) {
+        let lead = source.data[i];
+        i += 1usize;
+        if (lead == 0u8) { return false; };
+        if (lead < 128u8) { continue; };
+        if (lead < 194u8 || lead > 244u8) { return false; };
+        let mut extra = 1usize;
+        if (lead >= 240u8) { extra = 3usize; }
+        else if (lead >= 224u8) { extra = 2usize; };
+        if (extra > source.len - i) { return false; };
+        let second = source.data[i];
+        if ((lead == 224u8 && second < 160u8) || (lead == 237u8 && second >= 160u8) ||
+            (lead == 240u8 && second < 144u8) || (lead == 244u8 && second >= 144u8)) {
+            return false;
+        };
+        for (let j in 0..extra) {
+            if ((source.data[i + j] & 192u8) != 128u8) { return false; };
+        };
+        i += extra;
+    };
+    return true;
+};
+
+// Without an overlay for module graphs, keep imported files advisory.
+// Also skip conventional generated sources and dependency directories.
+export fn eligible(path: str, source: str, tokens: []front::Token) bool = {
+    if (!text::endswith(path, ".zov")) { return false; };
+    let mut start = 0usize;
+    for (let i in 0..path.len) {
+        if (path.data[i] == 47u8 || path.data[i] == 92u8) {
+            let component = path[start..i];
+            if (component == "vendor" || component == "target" ||
+                component == "generated" || component == ".zov") { return false; };
+            start = i + 1usize;
+        };
+    };
+    for (let i in 0..tokens.len) {
+        let token = tokens[i];
+        if (source[token.start..token.end] == "use") { return false; };
+    };
+    if (tokens.len == 0usize) { return false; };
+    let head = source[0usize..tokens[0usize].start];
+    for (let i in 0..head.len) {
+        let rest = head[i..head.len];
+        if (text::startswith(rest, "generated") || text::startswith(rest, "Generated") ||
+            text::startswith(rest, "DO NOT EDIT")) { return false; };
+    };
+    return true;
+};
+
+// Map a kept offset through the ordered deletions. A binding can point
+// backwards across any number of edits, so use the cumulative sizes.
+fn shift(offset: usize, edits: []plan::Edit, totals: []usize) usize = {
+    let mut lo = 0usize;
+    let mut hi = edits.len;
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2usize;
+        if (edits[mid].end <= offset) { lo = mid + 1usize; }
+        else { hi = mid; };
+    };
+    return totals[lo];
+};
+
+fn same_tokens(source: str, candidate: str, before: []front::Token, after: []front::Token, edits: []plan::Edit) bool = {
+    let mut totals = vec::new[usize]();
+    defer totals.free();
+    let mut removed = 0usize;
+    totals.push(removed);
+    for (let i in 0..edits.len) {
+        removed += edits[i].end - edits[i].start;
+        totals.push(removed);
+    };
+    let mut j = 0usize;
+    let mut e = 0usize;
+    for (let i in 0..before.len) {
+        let old = before[i];
+        while (e < edits.len) {
+            if (edits[e].end > old.start) { break; };
+            e += 1usize;
+        };
+        let mut overlap = false;
+        if (e < edits.len) { overlap = old.end > edits[e].start; };
+        if (overlap) {
+            let cut = edits[e];
+            if (old.start < cut.start || old.end > cut.end || old.category != 0u8) {
+                return false;
+            };
+            continue;
+        };
+        if (j >= after.len) { return false; };
+        let new_token = after[j];
+        let delta = totals.get(e);
+        if (old.start != new_token.start + delta || old.end != new_token.end + delta ||
+            old.category != new_token.category || old.writable != new_token.writable ||
+            old.ownership != new_token.ownership || old.category == 255u8) { return false; };
+        let spelling = source[old.start..old.end];
+        if (spelling != candidate[new_token.start..new_token.end]) { return false; };
+        if (old.category != 0u8) {
+            let moved = shift(old.binding, edits, totals.asslice());
+            if (old.binding != new_token.binding + moved) { return false; };
+        };
+        j += 1usize;
+    };
+    return j == after.len;
+};
+
+fn same_findings(original: []rules::Finding, updated: []rules::Finding) bool = {
+    let mut delta = 0usize;
+    let mut j = 0usize;
+    for (let i in 0..original.len) {
+        let old = original[i];
+        if (old.cut_end != 0usize) {
+            delta += old.cut_end - old.cut_start;
+            continue;
+        };
+        if (j >= updated.len) { return false; };
+        let found = updated[j];
+        if (old.rule != found.rule || old.start != found.start + delta ||
+            old.end != found.end + delta || found.cut_end != 0usize) { return false; };
+        j += 1usize;
+    };
+    return j == updated.len;
+};
+
+fn validate(source: str, candidate: str, staged: str, compiler: str, tokens: []front::Token,
+            original: []rules::Finding, edits: []plan::Edit,
+            updated: &mut vec::Vec[rules::Finding]) bool = {
+    let mut checked = vec::new[Token]();
+    defer checked.free();
+    if (!front::load(candidate, staged, compiler, true, &mut checked)) { return false; };
+    if (!same_tokens(source, candidate, tokens, checked.asslice(), edits)) { return false; };
+    rules::collect(candidate, checked.asslice(), updated);
+    return same_findings(original, (&*updated).asslice());
+};
+
+export type FixError = struct { message: str, };
+
+export fn apply(identity: nullable *u8, source: str, path: str, compiler: str, tokens: []front::Token,
+                original: []rules::Finding, edits: []plan::Edit,
+                updated: &mut vec::Vec[rules::Finding]) (String | FixError) = {
+    let watched = match (identity) {
+        case let handle: *u8 => handle,
+        case _ => return FixError{ message = "expected a writable, regular, unlinked source file" },
+    };
+    let mut next = 0usize;
+    for (let i in 0..original.len) {
+        let finding = original[i];
+        if (finding.cut_end == 0usize) { continue; };
+        if (finding.rule != 5usize || next >= edits.len) {
+            return FixError{ message = "unexpected edit" };
+        };
+        let edit = edits[next];
+        if (edit.replacement != "" || edit.start != finding.cut_start || edit.end != finding.cut_end) {
+            return FixError{ message = "edit does not match its finding" };
+        };
+        next += 1usize;
+    };
+    if (next != edits.len) { return FixError{ message = "unmatched edit" }; };
+    if (!utf8(source)) { return FixError{ message = "expected a UTF-8 source file" }; };
+    let current = match (fs::readstr(path)) {
+        case let bytes: String => bytes,
+        case _ => return FixError{ message = "could not recheck the source" },
+    };
+    defer current.free();
+    let result = match (plan::candidate(source, current.view(), edits)) {
+        case let bytes: String => bytes,
+        case _ => return FixError{ message = "stale source or invalid edit plan" },
+    };
+    let status = publish(watched, source, result.view(), path, compiler, tokens, original, edits, updated);
+    if (status == 0) { return result; };
+    result.free();
+    if (status == 1) {
+        return FixError{ message = "could not stage an exclusive edit of this file" };
+    };
+    if (status == 2) {
+        return FixError{ message = "candidate failed compiler or lint validation" };
+    };
+    return FixError{ message = "source changed or atomic replacement failed" };
+};
+
+// Keep the borrowed buffers alive until the native transaction is consumed.
+// Return 0 on success, 1 on stage failure, 2 on validation failure, 3 on commit failure.
+fn publish(watched: *u8, source: str, candidate: str, path: str, compiler: str, tokens: []front::Token,
+           original: []rules::Finding, edits: []plan::Edit,
+           updated: &mut vec::Vec[rules::Finding]) i32 = {
+    let name = front::terminated(path);
+    defer mem::freeptr[u8](name);
+    let temp = mem::alloc[u8](4096usize);
+    defer mem::freeptr[u8](temp);
+    let txn = disk::zovlint_stage(name as *void, source.data as *void, source.len,
+                                  candidate.data as *void, candidate.len,
+                                  temp as *void, 4096usize, watched as *void) as nullable *u8;
+    let handle = match (txn) {
+        case let active: *u8 => active,
+        case _ => return 1,
+    };
+    let mut n = 0usize;
+    while (n < 4096usize && temp[n] != 0u8) { n += 1usize; };
+    let staged = zov_str_from_raw(temp, n);
+    if (!validate(source, candidate, staged, compiler, tokens, original, edits, updated)) {
+        disk::zovlint_discard(handle as *void);
+        return 2;
+    };
+    if (disk::zovlint_commit(handle as *void) != 0) {
+        return 3;
+    };
+    return 0;
+};

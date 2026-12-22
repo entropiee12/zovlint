@@ -1,6 +1,6 @@
 # ADR 0001 · Compiler-backed lint analysis
 
-Status: Implemented v3 syntax-view adapter · ENT-103 / ENT-7
+Implemented syntax v3 and optional checked-reference v1 adapters · ENT-103 / ENT-7 / ENT-10
 
 ## Decision
 
@@ -56,19 +56,18 @@ Process one file at a time initially. The source owner outlives the frontend
 facts, rule context, and line mapping. The collector copies any path,
 message, and numeric range needed after that source is freed. A suggestion
 that depends on source text must carry its own replacement bytes and source
-identity. ENT-107 owns the validation protocol for future edits.
+identity. The [fix runner](../fixes.md) implements the ENT-107 validation protocol.
 
 ## Frontend adapter and recovery
 
-Resolve the compiler from an explicit tool path when supplied, otherwise from
-`PATH`. Invoke it directly with the argument vector `syntax --view-v3`. Send
-the same bytes the linter owns through stdin. Keep stdout as protocol bytes
-and capture stderr separately. The existing `std::proc::run` inherits streams
-and returns an exit status, so this requires a small process I/O adapter until
-the standard library exposes captured streams. Keep that bridge limited to
-transport and platform calls. Use bounded input and output, a deadline,
-and child cleanup. Validate exact byte transport on Windows as part of the
-adapter work, especially for CRLF and redirected binary streams.
+Resolve the compiler from `--compiler`, then `ZOV`, then `zov` on `PATH`.
+The [process adapter](../../include/zovlint_process.h) runs it directly
+with `syntax --view-v3 --input FILE` and optionally
+`--check --test --analysis-v1 FILE`. Each invocation writes stdout to a
+fresh temporary file. Compiler stderr passes through to the caller.
+The adapter enforces a 30-second deadline and a 64 MiB report limit.
+The [frontend](../../src/frontend.zov) validates reports and rereads the
+source to verify the snapshot before returning any facts.
 
 The view starts with `ZOV-SYNTAX 3`. Decode `T`, `S`, `B`, `I`, and `D` records
 to structured facts. Trivia is a slice between tokens. Validate numeric
@@ -99,13 +98,13 @@ even if the file changes after reading it.
 
 ## Compiler, linter, and formatter boundaries
 
-The compiler reports language errors. zovlint reports advisory judgments
-about accepted syntax or, later, available semantic facts. zovfmt owns layout
-and whitespace. Rules cannot suppress compiler diagnostics or tool errors.
-The linter remains read-only in the first implementation.
+The compiler reports language errors. zovlint uses accepted syntax and
+checked variable references for advisory judgments. zovfmt owns general
+formatting. Rules cannot suppress compiler diagnostics or tool errors.
+The separate fix runner requires an explicit `--fix` request.
 
-Future semantic rules use a separate optional query provider scoped to the
-same source and project snapshot. Queries return facts or explicit
+Semantic rules consume a [versioned reference stream](https://github.com/entropiee12/zov/blob/master/docs/diagnostic-schema-v2.md)
+for the same source snapshot. Queries return facts or explicit
 unavailability and never require syntax rules to load imports or run semantic
 analysis. If users explicitly enable a rule whose provider is unavailable,
 report that the requested analysis could not run rather than silently treating

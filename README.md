@@ -9,12 +9,15 @@
 
 # zovlint
 
-Early-stage source linter, written in [Zov](https://github.com/entropiee12/zov).
-See the [specification](SPEC.md).
+A source linter written in [Zov](https://github.com/entropiee12/zov).
+Check style by default, opt into semantic warnings, or apply a compiler-validated
+simplification to a boolean condition.
 
 ## Install
 
-To build and install from a local checkout with Zov 0.10.0 or newer and a C compiler:
+Use a C compiler and the [Zov revision pinned in CI](.github/workflows/build.yml).
+Keep the Zov executable available at runtime. The semantic checks and fixes
+require its checked-reference protocol.
 
 ```sh
 git clone https://github.com/entropiee12/zovlint.git
@@ -27,13 +30,13 @@ The installed executable is `zovlint.exe` on Windows.
 
 ## Build
 
-From the checkout, with Zov 0.10.0 or newer installed, run:
+Build from the checkout with Zov on your PATH.
 
 ```sh
 make
 ```
 
-To select a compiler that is not on `PATH`:
+Pass `ZOV` to build with a specific compiler.
 
 ```sh
 make ZOV=/path/to/zov
@@ -44,53 +47,56 @@ The executable is `target/zovlint` (`target/zovlint.exe` on Windows).
 ## Use
 
 ```sh
-./target/zovlint file.zov
-./target/zovlint --json file.zov
-./target/zovlint --config severity.conf file.zov
-./target/zovlint --compiler /path/to/zov file.zov
+zovlint file.zov
+zovlint --semantic --json file.zov
+zovlint --config severity.conf --compiler /path/to/zov file.zov
+zovlint --fix file.zov
 ```
 
-| Input or mode | Behavior |
-| --- | --- |
-| Explicit files | Lint one or more files without changing them. |
-| `--json` | Write one JSON object per finding to stdout. |
-| `--config PATH` | Read severity overrides from the selected file. |
-| `--compiler PATH` | Select the Zov compiler used for syntax analysis. Defaults to `ZOV` or `zov` on `PATH`. |
+Ordinary runs check four style rules without modifying files. Add
+`--semantic` to flag self-comparisons, redundant boolean comparisons,
+nullable-pointer unwraps and integer-to-pointer casts. The linter asks
+the compiler for checked bindings and types. A rejected file produces
+compiler diagnostics on stderr and no lint findings.
 
-The linter checks four source-style rules. It uses `zov syntax --view-v2` to tokenize and validate each file before reporting linter findings. Set `ZOV` or pass `--compiler PATH` to select the compiler. A compiler syntax error is reported as an analysis failure, and that file produces no style findings. Warnings alone exit with status 0.
-See the [specification](SPEC.md) for rule IDs, diagnostic fields, and exit codes.
+Only `--fix` writes files. For example, it can reduce `if (ready == true)`
+to `if (ready)` after verifying that `ready` is a boolean and checking the
+complete candidate again. Use it on standalone files while no other
+process is editing them. Files with imports remain advisory. See
+[validated fixes](docs/fixes.md) for the write limits and
+[the specification](SPEC.md) for flags, byte ranges and exit codes.
 
 ## Configuration
 
-All rules default to `warning`. Pass a severity file with `--config PATH`
-to set individual rules to `off`, `warning`, or `error`:
+The optional flat severity file accepts `off`, `warning` and `error`.
+Set additional rules individually or override the warnings enabled by
+`--semantic`. An error-level finding sets exit status 1. A tool or input
+failure sets status 2.
 
 ```text
 ZL001 = error
 ZL003 = off
+ZL008 = error
+ZL009 = warning
 ```
 
-The flat severity file is the current interface. See the
-[configuration and suppression design](docs/configuration.md) for the planned
-`zovlint.toml` format, the [analysis pipeline](docs/adr/0001-analysis-pipeline.md)
-for compiler frontend integration, and the [rule catalog](docs/rule-catalog.md)
-for the planned compiler-backed rules.
-
-See the [conservative fixes design](docs/fixes.md) for the planned edit
-validation and semantic lint boundaries.
+The [rule catalog](docs/rule-catalog.md) distinguishes shipped checks from
+proposals. [Project configuration](docs/configuration.md) describes a
+future TOML interface.
 
 ## Tests
 
 | Check | Command |
 | --- | --- |
-| Smoke tests | `make test` |
+| Style, semantic, edit-planning and publication tests | `make test` |
 | Standard library lint pass | `./target/zovlint --json ../zov/lib/std/*.zov` |
 
 For the library check, clone this repository beside the Zov compiler repository.
 
 Pull requests run the five-platform matrix using a pinned compiler.
-Each job tests package installation, lints the standard library, and checks
-the unpacked binary. The `Linter CI` check passes after all five jobs succeed.
+Each job exercises the installed linter, checks the standard library and
+tests the unpacked binary. The required check also covers installation
+through the native package manager.
 
 Version tags matching `zov.toml` run the same matrix before publishing the
 archives, matching source, and SHA-256 checksums on the

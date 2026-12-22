@@ -16,7 +16,9 @@ all:
 
 test: all
 	"$(ZOV)" test src/edit_plan.zov
-	"$(PYTHON)" tests/smoke.py "$(BIN)"
+	ZOV="$(ZOV)" "$(PYTHON)" tests/smoke.py "$(BIN)"
+	ZOV="$(ZOV)" "$(PYTHON)" tests/semantic.py "$(BIN)"
+	ZOV="$(ZOV)" "$(PYTHON)" tests/validation.py "$(BIN)"
 
 clean:
 	rm -rf target

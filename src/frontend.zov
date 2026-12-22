@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::fs as fs;
+use std::mem as mem;
+use <include/zovlint_process.h> as process;
+use std::str as text;
+use std::strsplit as split;
+use std::vec as vec;
+use <stdio.h> as c;
+use <include/zovlint_syntax.h> as syntax;
+
+// The binding and type fields are only present after a checked view.
+// A class of zero has no facts. Class 255 marks conflicting instances.
+export type Token = struct {
+    start: usize,
+    end: usize,
+    // On a closing brace only, the opening token index of a single-return body.
+    return_block: usize,
+    binding: usize,
+    category: u8,
+    writable: bool,
+    ownership: u8,
+};
+
+export fn error[T](message: T) void = {
+    let output = "" + message;
+    let view: str = output.view();
+    c::fwrite(view.data as *void, 1usize, view.len, c::stderr);
+    output.free();
+    c::fputc(10, c::stderr);
+};
+
+fn decimal_field(value: str, parsed: &mut usize) bool = {
+    if (value.len == 0usize || value.len > 7usize) { return false; };
+    let mut number = 0usize;
+    for (let i in 0..value.len) {
+        let ch = value.data[i];
+        if (ch < 48u8 || ch > 57u8) { return false; };
+        number = number * 10usize + (ch - 48u8) as usize;
+        if (number > 4194304usize) { return false; };
+    };
+    *parsed = number;
+    return true;
+};
+
+export fn terminated(value: str) *u8 = {
+    let buf = mem::alloc[u8](value.len + 1usize);
+    for (let i in 0..value.len) { buf[i] = value.data[i]; };
+    buf[value.len] = 0u8;
+    return buf;
+};
+
+fn capture(path: str, compiler: str, semantic: bool) (String | fs::FsError) = {
+    let buf = mem::alloc[u8](4096usize);
+    let fd: i32 = syntax::zovlint_make_temp(buf as *void, 4096usize, "zovlint-report-");
+    if (fd < 0) {
+        mem::freeptr[u8](buf);
+        return 1;
+    };
+    defer mem::freeptr[u8](buf);
+    defer syntax::zovlint_remove_temp(buf as *void);
+    let prog = terminated(compiler);
+    defer mem::freeptr[u8](prog);
+    let arg = terminated(path);
+    defer mem::freeptr[u8](arg);
+    let code: i32 = process::zovlint_run(prog as *void, arg as *void, fd, semantic as i32);
+    syntax::zovlint_close_temp(fd);
+    if (code != 0) { return 2; };
+    let mut n = 0usize;
+    while (n < 4096usize && buf[n] != 0u8) { n += 1usize; };
+    if (n == 0usize || n == 4096usize) { return 3; };
+    return fs::readstr(zov_str_from_raw(buf, n));
+};
+
+// Check ancillary syntax records before accepting any token. Only T records
+// are used for findings, but malformed declaration or block data invalidates
+// the compiler response as a whole.
+fn flag(value: str) bool = {
+    return value == "0" || value == "1";
+};
+
+fn hex_text(value: str) bool = {
+    if (value.len % 2usize != 0usize) { return false; };
+    for (let i in 0..value.len) {
+        let ch = value.data[i];
+        if ((ch < 48u8 || ch > 57u8) && (ch < 97u8 || ch > 102u8)) { return false; };
+    };
+    return true;
+};
+
+fn syntax_metadata(source: str, fields: &vec::Vec[str],
+                   spans: &mut vec::Vec[Token]) bool = {
+    let tag = fields.get(0usize);
+    let mut a = 0usize;
+    let mut b = 0usize;
+    let mut third = 0usize;
+    let mut d = 0usize;
+    let mut e = 0usize;
+    if (tag == "D") {
+        if (fields.length != 6usize) { return false; };
+        let kind = fields.get(1usize);
+        if (kind != "fn" && kind != "use" && kind != "test" && kind != "type") { return false; };
+        return flag(fields.get(2usize)) && decimal_field(fields.get(3usize), &mut a) &&
+               decimal_field(fields.get(4usize), &mut b) && a < b && b <= source.len &&
+               hex_text(fields.get(5usize));
+    };
+    if (fields.length < 4usize || !decimal_field(fields.get(1usize), &mut a) ||
+        !decimal_field(fields.get(2usize), &mut b) || !decimal_field(fields.get(3usize), &mut third) ||
+        a >= b || b >= source.len || source.data[a] != 123u8) { return false; };
+    if (tag == "S") {
+        return fields.length == 5usize && b < third && third <= source.len && flag(fields.get(4usize));
+    };
+    if (source.data[b] != 125u8) { return false; };
+    if (tag == "B") {
+        if (fields.length != 4usize || third > 250000usize) { return false; };
+        if (third == 1usize) {
+            let opening = position(&*spans, a);
+            let closing = position(&*spans, b);
+            if (closing == spans.length || opening + 1usize >= closing) { return false; };
+            let first = (&*spans).get(opening + 1usize);
+            if (source[first.start..first.end] == "return") {
+                let mut brace = (&*spans).get(closing);
+                brace.return_block = opening;
+                spans.set(closing, brace);
+            };
+        };
+        return true;
+    };
+    if (tag != "I" || fields.length != 6usize || !decimal_field(fields.get(4usize), &mut d) ||
+        !decimal_field(fields.get(5usize), &mut e) || b >= third || third + 4usize > d ||
+        d >= e || e >= source.len) { return false; };
+    let keyword = source[third..third + 4usize];
+    return keyword == "else" && source.data[d] == 123u8 && source.data[e] == 125u8;
+};
+
+fn syntax_report(source: str, path: str, output: str, spans: &mut vec::Vec[Token]) bool = {
+    let lines = split::lines(output);
+    defer lines.free();
+    if (lines.length < 2usize || lines.get(0usize) != "ZOV-SYNTAX 3") {
+        error("zovlint: unsupported compiler syntax protocol for {path}");
+        return false;
+    };
+
+    let mut previous_end = 0usize;
+    let mut terminal = false;
+    let mut valid = true;
+    let mut compiler_rejected = false;
+    let mut diagnostic_count = 0usize;
+    let mut complete = false;
+    for (let index in 1usize..lines.length) {
+        let record = lines.get(index);
+        if (terminal) {
+            if (record.len != 0usize || index + 1usize != lines.length) { valid = false; };
+            continue;
+        };
+        if (text::startswith(record, "E ")) {
+            let fields = split::splitbyte(record, 32u8);
+            let mut start = 0usize;
+            let mut end = 0usize;
+            if (fields.length != 5usize || fields.get(3usize).len == 0usize ||
+                !hex_text(fields.get(4usize)) ||
+                !decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) ||
+                start > end || end > source.len) {
+                fields.free();
+                valid = false;
+                break;
+            };
+            error("{path}: compiler rejected syntax [{fields.get(3usize)}] at bytes {start}..{end}");
+            fields.free();
+            diagnostic_count += 1usize;
+            compiler_rejected = true;
+            valid = false;
+            continue;
+        };
+        if (text::startswith(record, "END ")) {
+            let fields = split::splitbyte(record, 32u8);
+            let mut reported_errors = 0usize;
+            if (fields.length != 2usize ||
+                !decimal_field(fields.get(1usize), &mut reported_errors) ||
+                reported_errors != diagnostic_count) {
+                valid = false;
+            } else {
+                complete = true;
+            };
+            fields.free();
+            terminal = true;
+            if (diagnostic_count != 0usize) { valid = false; };
+            continue;
+        };
+        if (text::startswith(record, "T ")) {
+            let fields = split::splitbyte(record, 32u8);
+            if (fields.length != 3usize) {
+                fields.free();
+                valid = false;
+                break;
+            };
+            let mut start = 0usize;
+            let mut end = 0usize;
+            if (!decimal_field(fields.get(1usize), &mut start) ||
+                !decimal_field(fields.get(2usize), &mut end) || start >= end ||
+                end > source.len || start < previous_end || spans.length >= 250000usize) {
+                fields.free();
+                valid = false;
+                break;
+            };
+            spans.push(Token{ start = start, end = end, return_block = 0usize, binding = 0usize,
+                              category = 0u8, writable = false, ownership = 0u8 });
+            previous_end = end;
+            fields.free();
+            continue;
+        };
+        let fields = split::splitbyte(record, 32u8);
+        let shaped = syntax_metadata(source, &fields, spans);
+        fields.free();
+        if (!shaped) {
+            valid = false;
+            break;
+        };
+    };
+    if (!terminal || !complete) { valid = false; };
+    if (!valid && !compiler_rejected) { error("zovlint: invalid or incomplete compiler syntax report for {path}"); };
+    if (!valid && compiler_rejected && (!terminal || !complete)) {
+        error("zovlint: invalid or incomplete compiler syntax report for {path}");
+    };
+    return valid;
+};
+
+fn position(spans: &vec::Vec[Token], offset: usize) usize = {
+    let mut lo = 0usize;
+    let mut hi = spans.length;
+    while (lo < hi) {
+        let mid = lo + (hi - lo) / 2usize;
+        if (spans.get(mid).start < offset) { lo = mid + 1usize; }
+        else { hi = mid; };
+    };
+    if (lo < spans.length && spans.get(lo).start == offset) { return lo; };
+    return spans.length;
+};
+
+fn type_class(name: str) u8 = {
+    if (name == "bool") { return 1u8; };
+    if (name == "integer") { return 2u8; };
+    if (name == "float") { return 3u8; };
+    if (name == "nullable-pointer") { return 4u8; };
+    if (name == "pointer") { return 5u8; };
+    if (name == "other") { return 6u8; };
+    return 0u8;
+};
+
+fn add_fact(spans: &mut vec::Vec[Token], fields: &vec::Vec[str]) bool = {
+    if (fields.length != 7usize || fields.get(0usize) != "V") { return false; };
+    let mut start = 0usize;
+    let mut end = 0usize;
+    let mut binding = 0usize;
+    let mut ownership = 0usize;
+    let category = type_class(fields.get(4usize));
+    let mutability = fields.get(5usize);
+    if (!decimal_field(fields.get(1usize), &mut start) ||
+        !decimal_field(fields.get(2usize), &mut end) ||
+        !decimal_field(fields.get(3usize), &mut binding) ||
+        !decimal_field(fields.get(6usize), &mut ownership) ||
+        ownership < 1usize || ownership > 3usize || category == 0u8 ||
+        !flag(mutability)) { return false; };
+    let index = position(&*spans, start);
+    if (index == spans.length || position(&*spans, binding) == spans.length) { return false; };
+    let mut token = (&*spans).get(index);
+    if (token.end != end) { return false; };
+    let writable = mutability == "1";
+    if (token.category != 0u8 && (token.category != category ||
+        token.binding != binding || token.writable != writable ||
+        token.ownership != ownership as u8)) {
+        token.category = 255u8;
+    } else {
+        token.category = category;
+        token.binding = binding;
+        token.writable = writable;
+        token.ownership = ownership as u8;
+    };
+    spans.set(index, token);
+    return true;
+};
+
+fn semantic_report(length: usize, output: str, spans: &mut vec::Vec[Token]) bool = {
+    let lines = split::lines(output);
+    defer lines.free();
+    if (lines.length < 2usize) { return false; };
+    let header = split::splitbyte(lines.get(0usize), 32u8);
+    defer header.free();
+    let mut size = 0usize;
+    if (header.length != 3usize || header.get(0usize) != "ZOV-ANALYSIS" ||
+        header.get(1usize) != "1" || !decimal_field(header.get(2usize), &mut size) ||
+        size != length) { return false; };
+    for (let i in 1usize..lines.length) {
+        let fields = split::splitbyte(lines.get(i), 32u8);
+        if (fields.length == 2usize && fields.get(0usize) == "END") {
+            let mut count = 0usize;
+            let valid = decimal_field(fields.get(1usize), &mut count) && count == i - 1usize;
+            fields.free();
+            return valid && (i + 1usize == lines.length ||
+                (i + 2usize == lines.length && lines.get(i + 1usize).len == 0usize));
+        };
+        let valid = add_fact(spans, &fields);
+        fields.free();
+        if (!valid) { return false; };
+    };
+    return false;
+};
+
+export fn load(source: str, path: str, compiler: str, semantic: bool,
+               spans: &mut vec::Vec[Token]) bool = {
+    if (source.len > 4194304usize) {
+        error("zovlint: source exceeds the 4 MiB syntax limit: {path}");
+        return false;
+    };
+    let output = match (capture(path, compiler, false)) {
+        case let bytes: String => bytes,
+        case _ => { error("zovlint: cannot obtain compiler syntax for {path}"); return false; },
+    };
+    defer output.free();
+    if (!syntax_report(source, path, output.view(), spans)) { return false; };
+    if (semantic) {
+        let facts = match (capture(path, compiler, true)) {
+            case let bytes: String => bytes,
+            case _ => { error("zovlint: compiler analysis failed for {path}"); return false; },
+        };
+        defer facts.free();
+        if (!semantic_report(source.len, facts.view(), spans)) {
+            error("zovlint: invalid or incomplete compiler analysis for {path}");
+            return false;
+        };
+    };
+    let current = match (fs::readstr(path)) {
+        case let bytes: String => bytes,
+        case _ => { error("zovlint: cannot recheck {path}"); return false; },
+    };
+    defer current.free();
+    if (current.view() != source) {
+        error("zovlint: source changed during analysis: {path}");
+        return false;
+    };
+    return true;
+};
