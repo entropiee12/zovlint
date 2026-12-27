@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use frontend as front;
+use std::vec as vec;
+
+// A nonempty removal is the only applicable edit. All ranges are byte offsets.
+export type Finding = struct {
+    rule: usize,
+    start: usize,
+    end: usize,
+    cut_start: usize,
+    cut_end: usize,
+};
+
+fn advisory(rule: usize, start: usize, end: usize) Finding = {
+    return Finding{ rule = rule, start = start, end = end, cut_start = 0usize, cut_end = 0usize };
+};
+
+fn word(source: str, token: front::Token) str = {
+    return source[token.start..token.end];
+};
+
+fn gap(source: str, start: usize, end: usize) bool = {
+    for (let i in start..end) {
+        if (source.data[i] != 32u8 && source.data[i] != 9u8) { return false; };
+    };
+    return true;
+};
+
+// Limit comparisons to a complete control condition. A field, call,
+// overloaded operator or operand in a larger expression is out of scope.
+fn comparison(source: str, tokens: []front::Token, i: usize,
+              out: &mut vec::Vec[Finding]) void = {
+    if (i < 2usize || i + 3usize >= tokens.len) { return; };
+    let left = tokens[i];
+    if (left.ownership != 1u8 || (left.category != 1u8 && left.category != 2u8)) { return; };
+    let control = word(source, tokens[i - 2usize]);
+    let opening = word(source, tokens[i - 1usize]);
+    let closing = word(source, tokens[i + 3usize]);
+    if ((control != "if" && control != "while") ||
+        opening != "(" || closing != ")") { return; };
+    let op = tokens[i + 1usize];
+    let operator = word(source, op);
+    if (operator != "==" && operator != "!=") { return; };
+    let right = tokens[i + 2usize];
+    let rhs = word(source, right);
+    let lhs = word(source, left);
+    if (left.category == right.category && right.ownership == 1u8 &&
+        left.binding == right.binding && lhs == rhs) {
+        out.push(advisory(4usize, op.start, op.end));
+        return;
+    };
+    if (left.category == 1u8 && right.category == 0u8 &&
+        ((operator == "==" && rhs == "true") || (operator == "!=" && rhs == "false"))) {
+        let mut finding = advisory(5usize, op.start, op.end);
+        if (gap(source, left.end, op.start) && gap(source, op.end, right.start)) {
+            finding.cut_start = left.end;
+            finding.cut_end = right.end;
+        };
+        out.push(finding);
+    };
+};
+
+// Recognize a direct null check on the same compiler binding. An else-if
+// that returns cannot protect the continuation of the whole chain.
+fn matching_guard(source: str, tokens: []front::Token, opening: usize,
+                  current: front::Token, op: str) bool = {
+    if (opening < 6usize) { return false; };
+    let control = word(source, tokens[opening - 6usize]);
+    if (control != "if" && (op != "!=" || control != "while")) { return false; };
+    if (opening > 6usize && op == "==") {
+        if (word(source, tokens[opening - 7usize]) == "else") { return false; };
+    };
+    let left = word(source, tokens[opening - 5usize]);
+    let operator = word(source, tokens[opening - 3usize]);
+    let right = word(source, tokens[opening - 1usize]);
+    if (left != "(" || operator != op || right != ")") { return false; };
+    let mut name = tokens[opening - 4usize];
+    let mut other = tokens[opening - 2usize];
+    if (word(source, name) == "null") {
+        name = other;
+        other = tokens[opening - 4usize];
+    };
+    return name.category == 4u8 && name.binding == current.binding &&
+           word(source, other) == "null" && word(source, name) == word(source, current);
+};
+
+// Walk a bounded, straight-line prefix of a non-null branch, including
+// grouped dereferences in list walks. Stop at calls, borrows, nested blocks
+// and completed assignments. A returning null guard must directly precede use.
+fn guarded(source: str, tokens: []front::Token, i: usize) bool = {
+    let mut cursor = i;
+    let mut crossed_statement = false;
+    while (cursor > 0usize && i - cursor < 64usize) {
+        cursor -= 1usize;
+        let token = tokens[cursor];
+        let value = word(source, token);
+        if (value == "\{") { return matching_guard(source, tokens, cursor, tokens[i], "!="); };
+        if (value == "}") {
+            let opening = token.return_block;
+            if (opening == 0usize) { return false; };
+            let mut start = cursor + 1usize;
+            if (start < i) {
+                if (word(source, tokens[start]) == ";") { start += 1usize; };
+            };
+            if (start < i) {
+                let first = word(source, tokens[start]);
+                if (first == "return") { start += 1usize; }
+                else if (first == "let" && start + 3usize == i) {
+                    if (word(source, tokens[i - 1usize]) != "=") { return false; };
+                    start += 3usize;
+                };
+            };
+            if (start != i) { return false; };
+            return matching_guard(source, tokens, opening, tokens[i], "==");
+        };
+        if (value == ";") { crossed_statement = true; };
+        if (value == "&" || value == "defer" || (crossed_statement && value == "=")) {
+            return false;
+        };
+        if (value == "(" && cursor > 0usize) {
+            let previous = word(source, tokens[cursor - 1usize]);
+            if (previous != "(" && previous != "=" && previous != "+=" &&
+                previous != "-=" && previous != "return") { return false; };
+        };
+    };
+    return false;
+};
+
+fn boundary(source: str, tokens: []front::Token, i: usize,
+            out: &mut vec::Vec[Finding]) void = {
+    if (i + 1usize >= tokens.len) { return; };
+    let op = tokens[i + 1usize];
+    let operator = word(source, op);
+    if (tokens[i].category == 4u8 && operator == "!") {
+        if (!guarded(source, tokens, i)) { out.push(advisory(6usize, op.start, op.end)); };
+    };
+    if (tokens[i].category != 2u8 || operator != "as" || i + 2usize >= tokens.len) { return; };
+    let target = word(source, tokens[i + 2usize]);
+    let mut pointer = target == "*";
+    if (target == "nullable" && i + 3usize < tokens.len) {
+        pointer = word(source, tokens[i + 3usize]) == "*";
+    };
+    if (pointer) {
+        out.push(advisory(7usize, op.start, op.end));
+    };
+};
+
+// The compiler token stream excludes comments and treats literals as units.
+// C header names can span multiple tokens and must remain opaque.
+export fn collect(source: str, tokens: []front::Token,
+                  out: &mut vec::Vec[Finding]) void = {
+    let mut previous_control = false;
+    let mut previous_end = 0usize;
+    let mut in_header = false;
+    let mut expect_header = false;
+    for (let i in 0..tokens.len) {
+        let current = tokens[i];
+        let token = word(source, current);
+        if (in_header) {
+            if (token.data[token.len - 1usize] == 62u8) { in_header = false; };
+            continue;
+        };
+        if (expect_header) {
+            expect_header = false;
+            if (token == "<") {
+                in_header = true;
+                continue;
+            };
+            if (token.len >= 2usize && token.data[0usize] == 60u8 &&
+                token.data[token.len - 1usize] == 62u8) { continue; };
+        };
+        if (token == "use") {
+            expect_header = true;
+            previous_control = false;
+            continue;
+        };
+        if (previous_control && token == "(" && current.start == previous_end) {
+            out.push(advisory(3usize, current.start, current.start));
+        };
+        if (current.category != 0u8 && current.category != 255u8) {
+            comparison(source, tokens, i, out);
+            boundary(source, tokens, i, out);
+        };
+        previous_control = token == "if" || token == "while" || token == "for" || token == "match";
+        previous_end = current.end;
+    };
+};

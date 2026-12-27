@@ -22,6 +22,9 @@ if actual != sys.argv[1]:
 PYCODE
 
 export ZOV="$compiler"
+if [[ "$target" == windows-* ]]; then
+    ZOV=$(cygpath -am "$compiler")
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 source="$PWD/src/edit_plan.zov"
@@ -30,8 +33,10 @@ prefix="$scratch/install prefix"
 "$compiler" pkg install . --prefix "$prefix"
 linter="$prefix/bin/zovlint$suffix"
 "$python" tests/smoke.py "$linter"
+"$python" tests/semantic.py "$linter"
+"$python" tests/validation.py "$linter"
 
-# Keep the first-party library usable with the default lint rules.
+# Check the standard library with the default and opt-in rules separately.
 "$python" - "$linter" <<'PYTHON'
 from pathlib import Path
 import subprocess
@@ -40,10 +45,11 @@ import sys
 files = sorted(Path("compiler/lib/std").glob("*.zov"))
 if not files:
     sys.exit("compiler standard library is missing")
-result = subprocess.run([sys.argv[1], "--json", *files], check=True, capture_output=True)
-if result.stdout:
-    sys.stderr.buffer.write(result.stdout)
-    sys.exit(1)
+for flags in [[], ["--semantic"]]:
+    result = subprocess.run([sys.argv[1], "--json", *flags, *files], capture_output=True)
+    if result.returncode or result.stdout:
+        sys.stderr.buffer.write(result.stderr + result.stdout)
+        sys.exit(1)
 PYTHON
 
 mkdir -p dist "$scratch/stage/bin" "$scratch/stage/share/licenses/zovlint" "$scratch/unpacked"
@@ -53,3 +59,4 @@ tar -czf "dist/zovlint-${target}.tar.gz" -C "$scratch/stage" bin share
 tar -xzf "dist/zovlint-${target}.tar.gz" -C "$scratch/unpacked"
 test -f "$scratch/unpacked/share/licenses/zovlint/LICENSE"
 "$python" tests/smoke.py "$scratch/unpacked/bin/zovlint$suffix"
+"$python" tests/semantic.py "$scratch/unpacked/bin/zovlint$suffix"

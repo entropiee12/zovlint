@@ -1,7 +1,33 @@
 # Initial zovlint rule catalog
 
-Status: proposed for review (ENT-104). These rules describe the first
-compiler-backed catalog. See [ADR 0001](adr/0001-analysis-pipeline.md).
+ZL001–ZL004 and ZL008–ZL011 are available. ZL005–ZL007 are the
+[ENT-104 proposal](https://linear.app/entropiee/issue/ENT-104).
+[SPEC.md](../SPEC.md) lists the available IDs, defaults and output contract.
+
+## Checked rules
+
+Enable these rules individually in a severity file or together with
+`--semantic`. Each uses the [frontend adapter](adr/0001-analysis-pipeline.md)
+to match compiler facts to exact source tokens. Repeated identical facts
+contribute one finding. The linter skips a reference if generic instances
+disagree on its type, binding, mutability or ownership.
+
+| ID | Category | Report | Skip |
+| --- | --- | --- | --- |
+| ZL008 | Suspicious comparison | `if (n == n)`, `while (flag != flag)` | Different declarations or spellings, floats, fields, calls, compound conditions |
+| ZL009 | Idiom | `if (ready == true)`, `while (ready != false)` | Inverted comparisons, non-booleans and subexpressions |
+| ZL010 | Safety boundary | `let value = p!` for a nullable pointer binding | Prefix negation, union unwraps and recognized direct guards |
+| ZL011 | Safety boundary | `address as *u8`, `address as nullable *u8` for an integer binding | Pointer-to-integer casts and other target types |
+
+ZL008 and ZL009 require copyable scalar bindings in a complete `if` or
+`while` condition. Only ZL009 supports an [automatic edit](fixes.md).
+ZL010 recognizes an immediate `if (p == null) { return …; };` and simple
+uses within `if (p != null)` or `while (p != null)`. Both operand orders
+work. The guard must resolve to the same binding. The check looks back
+at most 64 tokens and stops at calls, borrows, nested blocks and completed
+assignments. It can flag code protected by a more distant guard.
+ZL011 prompts the reader to verify the address. The compiler facts do
+not establish validity, lifetime, ownership transfer or a leak.
 
 ## Taxonomy and defaults
 
@@ -17,7 +43,7 @@ No initial rule defaults to error. Projects can configure severity per rule.
 A compiler diagnostic takes precedence when it already reports the same
 problem. Whitespace, indentation, and layout belong to zovfmt.
 
-## MVP syntax rules
+## Proposed syntax rules
 
 All three consume validated facts from `zov syntax --view-v1` after a
 terminal `OK`. They require no imports, type resolution, or ownership facts.
@@ -104,7 +130,7 @@ braced else with an `I` record.
 The rule does not recommend dropping the condition or consolidating the
 branches automatically, because evaluating the condition can have effects.
 
-## Acceptance fixtures for the rule implementation
+## Acceptance fixtures for the proposed rules
 
 | Case | Expected findings |
 | --- | --- |
@@ -123,8 +149,8 @@ original bytes, and compare the final diagnostics across repeated runs.
 
 ## Later semantic rules
 
-These are candidates, with no assigned IDs or default severity. Wait for
-the semantic query contract in ENT-8 before committing to them.
+These ideas still need additional compiler facts. They have no assigned
+IDs or defaults.
 
 | Candidate | Required facts |
 | --- | --- |
@@ -141,8 +167,7 @@ error when the language already forbids the construct.
   a category does not change an ID. Assign a new ID if the rule starts
   describing a materially different problem.
 - Reserve `ZL001`–`ZL004` permanently for the prototype's formatting rules.
-  Retire those checks from the compiler-backed catalog when switching from
-  the scanner, and direct users to zovfmt. Never give their IDs new meanings.
+  Keep these checks available for compatibility. Never give their IDs new meanings.
 - After the first stable catalog, document changes to a rule's scope, severity,
   and defaults in release notes. Announce deprecations for at least one
   release before removal. Accept retired IDs during config migration with a

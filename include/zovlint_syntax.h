@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <sys/stat.h>
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -26,7 +27,7 @@ static inline int zovlint_make_temp(char *path, size_t cap,
     int written = snprintf(path, cap, "%s%sXXXXXX", directory, prefix);
     if (written < 0 || (size_t)written >= cap || !_mktemp(path))
         return -1;
-    return _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY,
+    return _open(path, _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY | _O_NOINHERIT,
                  _S_IREAD | _S_IWRITE);
 #else
     const char *directory = getenv("TMPDIR");
